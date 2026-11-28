@@ -65,9 +65,11 @@ shape; they are not a malware verdict or a severity.
 
 The scan skips symbolic links and Windows junctions, dependency and build
 directories, and manifests outside the supported paths. It caps directory
-entries at 12,000, depth at 32, manifests at 512, data at 1,000,000 bytes per
-manifest and 16,000,000 bytes total, and declarations at 1,000. Malformed or
-unreadable manifests, links and limits are reported as partial coverage.
+entries at 12,000, depth at 32, manifests at 512, reads at 1,000,000 bytes per
+file and 16,000,000 bytes total across manifests and referenced scripts, and
+declarations at 1,000. The report marks coverage partial and lists files
+skipped when a read would exceed the remaining budget. Malformed or unreadable
+manifests and skipped links also leave coverage partial.
 Preflight exits **0** when it reads the supported manifests in scope or finds
 none, and **2** on an incomplete inventory. Script reference statuses describe
 what could be located and do not change manifest coverage. This inventory cannot

@@ -183,6 +183,24 @@ def test_preflight_benign_referenced_script_has_no_observations(tmp_path):
     assert surface.reference.content_sha256
 
 
+def test_preflight_scripts_share_the_manifest_byte_budget(tmp_path, monkeypatch):
+    manifest = _write(tmp_path, "package.json", {"scripts": {
+        "preinstall": "sh ./one.sh", "postinstall": "sh ./two.sh",
+    }})
+    source = "# harmless fixture\n"
+    first = _write(tmp_path, "one.sh", source)
+    _write(tmp_path, "two.sh", source)
+    monkeypatch.setattr(preflight, "MAX_TOTAL_BYTES", manifest.stat().st_size + first.stat().st_size)
+
+    report = preflight.inspect_repository(tmp_path)
+
+    assert [item.reference.status for item in report.surfaces] == [
+        "present_inspected", "present_uninspected",
+    ]
+    assert report.exit_code() == 2
+    assert report.unobserved == [{"path": "two.sh", "reason": "total_byte_limit"}]
+
+
 def test_preflight_conftest_module_level_calls(tmp_path):
     _write(tmp_path, "conftest.py",
            "import subprocess\n"

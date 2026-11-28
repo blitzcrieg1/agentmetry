@@ -7,9 +7,10 @@ import os
 import re
 import shlex
 import stat
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from itertools import islice
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import Any, Iterator
 
 from agentmetry.core.scanner import script_inspect
@@ -67,7 +68,7 @@ class PreflightReport:
     unobserved: list[dict[str, str]] = field(default_factory=list)
     omitted_notices: int = 0
 
-    def note(self, path: Path, reason: str) -> None:
+    def note(self, path: PurePath, reason: str) -> None:
         if len(self.unobserved) < MAX_NOTICES:
             self.unobserved.append({"path": path.as_posix(), "reason": reason})
         else:
@@ -364,27 +365,48 @@ def _entries(
                 ), doc[event], None
 
 
-def _inspect_reference(root: Path, reference: Reference, report: PreflightReport) -> Reference:
-    """Follow one execution step: hash and pattern-check a resolved script.
+class _ReadBudget:
+    """Bound manifest and script reads to one cumulative budget per scan."""
 
-    The file is opened with O_NOFOLLOW and read as data only; it is never
-    executed. Contents never leave this function: the report carries the
-    sha256 and observation names alone.
-    """
+    def __init__(
+        self,
+        read: Callable[[PurePosixPath, int], bytes | None],
+        report: PreflightReport,
+    ) -> None:
+        self._read = read
+        self._report = report
+        self._remaining = MAX_TOTAL_BYTES
+
+    def read(self, relative: PurePosixPath, kind: str) -> bytes | None:
+        limit = min(MAX_FILE_BYTES, self._remaining)
+        if limit == 0:
+            self._report.note(relative, "total_byte_limit")
+            return None
+        try:
+            raw = self._read(relative, limit)
+        except OSError:
+            self._report.note(relative, f"{kind}_unreadable")
+            return None
+        if raw is None or len(raw) > limit:
+            reason = f"{kind}_size_limit" if limit == MAX_FILE_BYTES else "total_byte_limit"
+            self._report.note(relative, reason)
+            return None
+        self._remaining -= len(raw)
+        return raw
+
+
+def _inspect_script(relative: PurePosixPath, raw: bytes) -> Reference:
+    digest, observations = script_inspect.inspect_bytes(raw, relative.suffix.lower())
+    return Reference("present_inspected", relative.as_posix(), len(raw), digest, observations)
+
+
+def _inspect_reference(budget: _ReadBudget, reference: Reference) -> Reference:
+    """Hash and pattern-check the file resolved from a declaration."""
     if reference.status != "present_uninspected" or reference.path is None:
         return reference
     relative = PurePosixPath(reference.path)
-    path = root / Path(*relative.parts)
-    try:
-        raw = _read_manifest(path, MAX_FILE_BYTES)
-    except OSError:
-        report.note(relative, "script_unreadable")
-        return reference
-    if raw is None:
-        report.note(relative, "script_size_limit")
-        return reference
-    digest, observations = script_inspect.inspect_bytes(raw, relative.suffix.lower())
-    return Reference("present_inspected", reference.path, reference.size_bytes, digest, observations)
+    raw = budget.read(relative, "script")
+    return reference if raw is None else _inspect_script(relative, raw)
 
 
 def _read_manifest(path: Path, limit: int) -> bytes | None:
@@ -412,24 +434,21 @@ def inspect_repository(target: Path) -> PreflightReport:
         report.note(Path("."), "expected_a_regular_directory")
         return report
 
-    remaining = MAX_TOTAL_BYTES
+    def read(relative: PurePosixPath, limit: int) -> bytes | None:
+        return _read_manifest(target / Path(*relative.parts), limit)
+
+    budget = _ReadBudget(read, report)
     for relative, kind in _manifests(target, report):
-        path = target / relative
-        limit = min(MAX_FILE_BYTES, remaining)
+        manifest_path = PurePosixPath(relative.as_posix())
+        raw = budget.read(manifest_path, "manifest")
+        if raw is None:
+            continue
         try:
-            raw = _read_manifest(path, limit)
-            if raw is None:
-                report.note(relative, "manifest_size_limit" if limit == MAX_FILE_BYTES else "total_byte_limit")
-                if limit != MAX_FILE_BYTES:
-                    return report
-                continue
-            remaining -= len(raw)
             if kind == "pytest":
                 if len(report.surfaces) == MAX_SURFACES:
                     report.note(relative, "surface_limit_reached")
                     return report
-                reference = _inspect_reference(
-                    target, _reference(target, relative.parent, [relative.name], ()), report)
+                reference = _inspect_script(manifest_path, raw)
                 report.surfaces.append(
                     Surface(relative.as_posix(), "file", "pytest_conftest", "import_time", reference))
                 report.manifests_read += 1
@@ -446,11 +465,9 @@ def inspect_repository(target: Path) -> PreflightReport:
                     report.note(relative, "surface_limit_reached")
                     return report
                 reference = (Reference("remote_uninspected") if mechanism == "remote"
-                             else _inspect_reference(target, _reference(target, cwd, command, markers), report))
+                             else _inspect_reference(budget, _reference(target, cwd, command, markers)))
                 report.surfaces.append(Surface(relative.as_posix(), location, trigger, mechanism, reference))
             report.manifests_read += 1
-        except OSError:
-            report.note(relative, "manifest_unreadable")
         except (ValueError, RecursionError):
             report.note(relative, "invalid_or_unsupported_manifest")
     return report
