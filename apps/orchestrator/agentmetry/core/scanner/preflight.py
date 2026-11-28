@@ -230,22 +230,24 @@ def _words(command: object) -> list[str] | None:
         return None
 
 
-def _reference(
-    root: Path, cwd: Path | None, command: object, root_markers: tuple[str, ...],
-) -> Reference:
-    """Check the path of a simple declared script without reading it."""
+def _script_path(
+    command: object, cwd: Path | None, root_markers: tuple[str, ...],
+) -> tuple[str, PurePosixPath | None]:
+    """Parse a simple declared script path. Returns (status, repo-relative path)."""
+    if cwd is not None:
+        cwd = Path(str(cwd))
     words = _words(command)
     if not words:
-        return Reference("not_resolved")
+        return "not_resolved", None
     first = words[0].replace("\\", "/")
     if first.lower().removesuffix(".exe") in INTERPRETERS and len(words) > 1:
         path = words[1].replace("\\", "/")
         if path.startswith("-"):
-            return Reference("not_resolved")
+            return "not_resolved", None
     elif "/" in first or PurePosixPath(first).suffix.lower() in SCRIPT_SUFFIXES:
         path = first
     else:
-        return Reference("not_identified")
+        return "not_identified", None
     # Recognize documented root markers only as a prefix. No arbitrary
     # variable expansion, and a shell string with single quotes stays opaque.
     if not isinstance(command, str) or "'" not in command:
@@ -255,13 +257,23 @@ def _reference(
                 cwd = Path(".")
                 break
     if not SCRIPT_PATH.fullmatch(path) or path.startswith("-"):
-        return Reference("not_resolved")
+        return "not_resolved", None
     candidate = PurePosixPath(path)
     if candidate.is_absolute() or PureWindowsPath(path).drive or ".." in candidate.parts:
-        return Reference("outside_or_parent_path")
+        return "outside_or_parent_path", None
     if not candidate.parts or cwd is None or ":" in path:
-        return Reference("not_resolved")
+        return "not_resolved", None
     relative = cwd / Path(*candidate.parts)
+    return "ok", PurePosixPath(relative.as_posix())
+
+
+def _reference(
+    root: Path, cwd: Path | None, command: object, root_markers: tuple[str, ...],
+) -> Reference:
+    """Check the path of a simple declared script on the local filesystem."""
+    status, relative = _script_path(command, cwd, root_markers)
+    if relative is None:
+        return Reference(status)
     current = root
     try:
         for part in relative.parts:
