@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import os
 from typing import Any
 
 
@@ -20,6 +21,18 @@ def sha256_hex(data: str | bytes) -> str:
 
 def arguments_sha256(arguments: dict[str, Any]) -> str:
     return sha256_hex(canonical_json(arguments))
+
+
+def workspace_digest(path: str) -> str:
+    """SHA-256 of the normalized absolute workspace path.
+
+    Lets a preflight report be correlated with the sessions recorded in that
+    workspace without the path itself ever being stored or sent.
+    """
+    normalized = os.path.abspath(path).replace("\\", "/")
+    if os.name == "nt":
+        normalized = normalized.lower()
+    return sha256_hex(normalized)
 
 
 def _fleet_key() -> bytes:

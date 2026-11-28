@@ -67,6 +67,7 @@ class PreflightReport:
     surfaces: list[Surface] = field(default_factory=list)
     unobserved: list[dict[str, str]] = field(default_factory=list)
     omitted_notices: int = 0
+    activity: dict[str, Any] | None = None
 
     def note(self, path: PurePath, reason: str) -> None:
         if len(self.unobserved) < MAX_NOTICES:
@@ -101,6 +102,10 @@ class PreflightReport:
             out.append(f"  Unobserved: {json.dumps(issue['path'])} | {issue['reason']}")
         if self.omitted_notices:
             out.append(f"  {self.omitted_notices} additional notices omitted")
+        if self.activity is not None:
+            from agentmetry.core.scanner.correlate import activity_lines
+
+            out.extend(activity_lines(self.activity))
         out.append("  Declarations describe possible execution. Referenced scripts are hashed and")
         out.append("  pattern-checked as data; contents stay out of the report and runtime behavior stays unobserved.")
         return out

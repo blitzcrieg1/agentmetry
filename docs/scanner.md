@@ -87,6 +87,13 @@ fetch leaves a partial report with results from files already read.
 Set `GITHUB_TOKEN` for the higher rate limit. Unauthenticated lookups work
 for public repositories.
 
+`agentmetry scan --preflight ./repo --with-trail` joins the static report with
+what the recorder observed in that workspace: event and session counts under
+the scanned path, the first and last recorded timestamps, and the detection
+rule names that fired in those sessions. The join is read-only and aggregate;
+event contents, commands and arguments are never read into the report. This is
+the blue-team view: what was declared at open, versus what actually ran.
+
 ## Python wheel startup check
 
 Run `agentmetry scan --wheel PATH` on a local `.whl` before installing it.

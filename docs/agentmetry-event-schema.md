@@ -1,4 +1,4 @@
-# Agentmetry event schema (v1.2.0)
+# Agentmetry event schema (v1.3.0)
 
 Canonical JSON events for IDE hook capture and MCP audit. The orchestrator writes these to:
 
@@ -126,6 +126,7 @@ application completion nor transferred content.
 | `tool.mitre` | `tool_called` for a tool with an ATT&CK mapping | `{tactic_id, tactic, technique_id, technique}` |
 | `tool_policy` | `tool_called` / `approval_request` when an allow/deny rule matches | `{rule_id, action, mode, blocked}` |
 | `detection` | `action.type: detection` | Correlated finding: `{rule_id, title, severity, summary, correlation_id, tactic_ids, technique_ids, event_ids, first_seen_utc, last_seen_utc}` |
+| `workspace_sha256` | Session events recorded after 1.3.0 (additive; older events lack it) | SHA-256 of the normalized absolute workspace path, computed in the hook. Lets a preflight report (`agentmetry scan --preflight PATH --with-trail`) be correlated with the sessions recorded in that workspace. The path itself is never stored or sent |
 | `mcp_schema` | `action.type: mcp_schema`, from `agentmetry mcp-proxy` | `{server_id, fingerprint, tool_count, status}`, plus `server_version` and `list_changed` when the server reported them. `status` is `new`, `same`, `changed`, `rebaselined` or `unavailable`. `server_id` is a 16-hex hash, never the server name |
 
 **Note on MITRE**: the object carries both machine ids and human names. Write SIEM
