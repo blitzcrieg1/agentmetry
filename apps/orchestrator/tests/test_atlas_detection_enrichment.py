@@ -120,7 +120,7 @@ def test_a_detection_carrying_atlas_is_schema_1_2_0():
     event = build_detection_event(detection, _adi_session()[0])
 
     assert "atlas" in event["detection"]
-    assert event["schema_version"] == "1.2.0"
+    assert event["schema_version"] == "1.3.0"
 
 
 def test_the_block_sits_beside_the_finding_not_at_the_top_level():

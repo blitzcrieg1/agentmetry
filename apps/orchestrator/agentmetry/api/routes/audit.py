@@ -199,6 +199,9 @@ class ExternalIngestBody(BaseModel):
     account: IngestAccountBody | None = None
     adapter: str = ""
     triggered_by: str = "manual"
+    # Additive, optional: SHA-256 of the session workspace path, computed by the
+    # hook; the path itself is never sent. Lets preflight correlate with sessions.
+    workspace_sha256: str = ""
     timestamp_utc: str = ""
     gated_action: dict[str, str] | None = None
     # DLP verdict from the hook process. It scans plaintext before hashing, so

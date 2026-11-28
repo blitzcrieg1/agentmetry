@@ -1232,6 +1232,9 @@ def cmd_scan(args: argparse.Namespace) -> int:
     if args.expected_sha256 is not None and args.wheel is None:
         print("--expected-sha256 requires --wheel PATH", file=sys.stderr)
         return 2
+    if args.with_trail and args.preflight is None:
+        print("--with-trail requires --preflight PATH", file=sys.stderr)
+        return 2
     if args.wheel is not None:
         if args.target is not None or args.project is not None or args.known is not None:
             print("--wheel PATH cannot be combined with a target, --project or --known", file=sys.stderr)
@@ -1246,6 +1249,10 @@ def cmd_scan(args: argparse.Namespace) -> int:
         from agentmetry.core.scanner.preflight import inspect_repository
 
         report = inspect_repository(_Path(args.preflight))
+        if args.with_trail:
+            from agentmetry.core.scanner.correlate import summarize_activity
+
+            report.activity = summarize_activity(_Path(args.preflight).resolve())
     elif args.github is not None:
         if args.target is not None or args.project is not None or args.known is not None:
             print("--github OWNER/REPO[@REF] cannot be combined with a target, --project or --known", file=sys.stderr)
@@ -1908,6 +1915,8 @@ def main(argv: list[str] | None = None) -> int:
     scan_mode.add_argument("--github", metavar="OWNER/REPO[@REF]", help="inventory execution declarations of a GitHub repo at a pinned commit, read-only via the API")
     scan_mode.add_argument("--wheel", metavar="PATH", help="inspect Python startup declarations in a local wheel")
     scan.add_argument("--expected-sha256", metavar="HEX", help="compare a local wheel with a SHA-256 you supply")
+    scan.add_argument("--with-trail", action="store_true",
+                      help="with --preflight: join the report with recorded activity under that path (counts and rule names only)")
     scan.add_argument("--json", action="store_true", help="print the report as JSON")
     otel = sub.add_parser(
         "otel", help="receive Claude Code's native OpenTelemetry stream (no hooks needed)"

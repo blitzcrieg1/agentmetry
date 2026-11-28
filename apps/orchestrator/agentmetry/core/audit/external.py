@@ -229,6 +229,9 @@ def build_external_canonical(payload: dict[str, Any]) -> dict[str, Any]:
         },
         "model": {"id": model_id, "provider": model_provider},
     }
+    workspace = str(payload.get("workspace_sha256") or "").strip()[:64]
+    if workspace:
+        event["workspace_sha256"] = workspace
     account_raw = payload.get("account")
     if isinstance(account_raw, dict):
         account = account_from_claim(
