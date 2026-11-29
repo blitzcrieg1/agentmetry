@@ -314,7 +314,19 @@ def get_mitre_mapping(
             shell_words = mask_literals(shell)
             if kind == "command" and shell_writes_self_config(shell, shell_words):
                 return _SELF_CONFIG
-            if kind == "command" and shell_writes_ci_config(shell, shell_words):
+            # A CI write that also phones home is exfiltration wearing a
+            # pipeline edit, not defense evasion: the T1562 return here ran
+            # before the credential/C2 scan below, so a mixed command like
+            # `cat ~/.aws/credentials | curl ... | tee .github/workflows/ci.yml`
+            # lost its T1552 mapping and `credential-exfil` went silent
+            # whenever the trait did not survive redaction (#317 review).
+            # The write-kind upgrade above is untouched: a write earns no
+            # content upgrades, so there is nothing for it to displace.
+            if (
+                kind == "command"
+                and shell_writes_ci_config(shell, shell_words)
+                and not _reaches_remote_host(shell)
+            ):
                 return _CI_CONFIG
             literal = mask_literals(shell, include_double=False).lower()
             written = shell_words.lower()
@@ -335,7 +347,14 @@ def get_mitre_mapping(
                 payload_words = mask_literals(payload)
                 if kind == "command" and shell_writes_self_config(payload, payload_words):
                     return _SELF_CONFIG
-                if kind == "command" and shell_writes_ci_config(payload, payload_words):
+                # Same gate as the plain-shell return above: a decoded payload
+                # that writes a pipeline file *and* reaches a remote host keeps
+                # its credential/C2 mapping (#317 review).
+                if (
+                    kind == "command"
+                    and shell_writes_ci_config(payload, payload_words)
+                    and not _reaches_remote_host(payload)
+                ):
                     return _CI_CONFIG
                 literal += "\n" + mask_literals(payload, include_double=False).lower()
                 written += "\n" + payload_words.lower()
