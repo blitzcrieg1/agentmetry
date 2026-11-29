@@ -45,6 +45,7 @@ _DISCOVERY = _m("TA0007", "Discovery", "T1083", "File and Directory Discovery")
 _MANIPULATION = _m("TA0040", "Impact", "T1565", "Data Manipulation")
 _DESTRUCTION = _m("TA0040", "Impact", "T1485", "Data Destruction")
 _C2 = _m("TA0011", "Command and Control", "T1071.001", "Web Protocols")
+_SUPPLY_CHAIN = _m("TA0001", "Initial Access", "T1195.002", "Compromise Software Supply Chain")
 
 # Normalized tool method -> technique. Keys are _norm()'d at build time.
 _TOOL_MAP: dict[str, dict[str, str]] = {
@@ -172,6 +173,7 @@ from agentmetry.core.audit.detection.traits import (  # noqa: E402
     mask_prose_flags,
     env_dump_view,
     mask_literals,
+    shell_installs_suspicious_package,
     shell_writes_ci_config,
     shell_writes_self_config,
     tool_kind,
@@ -456,6 +458,8 @@ def get_mitre_mapping(
                 return _WORDLIST_SCAN
             if shell and lists_key_folder(literal):
                 return _DISCOVERY
+            if shell and shell_installs_suspicious_package(shell, words):
+                return _SUPPLY_CHAIN
 
     # 2. Tool-name mapping on the method segment (the part after the last '.'),
     #    normalized so Cursor/Claude/driver spellings all land on one entry.
