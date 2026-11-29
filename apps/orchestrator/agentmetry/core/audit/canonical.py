@@ -24,13 +24,15 @@ from agentmetry.core.bus.events import (
 )
 #: Canonical event schema version.
 #:
-#: 1.2.0 adds an optional `atlas` block on detection events. Additive only: no
-#: field moved, no field changed meaning, and nothing became required. A 1.1.0
-#: consumer parses a 1.2.0 event and sees a key it does not recognise, which is
-#: the case its JSON parser already handles. Anything that pins an exact string
-#: rather than a lower bound will need updating, which is why this is a minor
-#: bump and not a patch.
-SCHEMA_VERSION = "1.2.0"
+#: 1.2.0 adds an optional `atlas` block on detection events. 1.3.0 adds an
+#: optional `workspace_sha256` (SHA-256 of the session's workspace path, so
+#: preflight reports can be correlated without the path itself being stored).
+#: Both additive only: no field moved, no field changed meaning, and nothing
+#: became required. A 1.2.0 consumer parses a 1.3.0 event and sees a key it
+#: does not recognise, which is the case its JSON parser already handles.
+#: Anything that pins an exact string rather than a lower bound will need
+#: updating, which is why this is a minor bump and not a patch.
+SCHEMA_VERSION = "1.3.0"
 
 _TOPIC_ACTION: dict[str, tuple[str, str]] = {
     RUN_STARTED: ("session_start", "success"),
@@ -148,6 +150,10 @@ def normalize_outbox_row(row: dict[str, Any]) -> dict[str, Any] | None:
 
     if topic == RUN_APPROVAL_GRANTED and payload.get("edited"):
         event["action"]["reason"] = "approved_with_edit"
+
+    workspace = str(payload.get("workspace_sha256") or "").strip()[:64]
+    if workspace:
+        event["workspace_sha256"] = workspace
 
     event["model"] = {"id": "siem", "provider": "agentmetry"}
 

@@ -460,3 +460,17 @@ def test_the_debug_log_keeps_the_shape_not_the_content(monkeypatch, tmp_path):
     assert planted not in log
     assert '"tool_name": "Bash"' in log
     assert '"command": "<str ' in log
+
+
+def test_map_hook_emits_workspace_digest_not_path(monkeypatch):
+    """The workspace path is hashed in-process; only the digest crosses the wire."""
+    from agentmetry.core.audit.hashing import workspace_digest
+
+    monkeypatch.setenv("AGENTMETRY_SOURCE_APP", "codex")
+    payload = ingest.map_hook("SessionStart", {
+        "session_id": "s-ws",
+        "cwd": r"C:\Users\dev\Projects\secret-project",
+    })
+    assert payload is not None
+    assert payload["workspace_sha256"] == workspace_digest(r"C:\Users\dev\Projects\secret-project")
+    assert "secret-project" not in json.dumps(payload)

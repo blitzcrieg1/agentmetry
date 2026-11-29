@@ -7,10 +7,13 @@ import os
 import re
 import shlex
 import stat
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from itertools import islice
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import Any, Iterator
+
+from agentmetry.core.scanner import script_inspect
 
 MAX_ENTRIES = 12_000
 MAX_DEPTH = 32
@@ -44,6 +47,8 @@ class Reference:
     status: str
     path: str | None = None
     size_bytes: int | None = None
+    content_sha256: str | None = None
+    observations: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -62,8 +67,9 @@ class PreflightReport:
     surfaces: list[Surface] = field(default_factory=list)
     unobserved: list[dict[str, str]] = field(default_factory=list)
     omitted_notices: int = 0
+    activity: dict[str, Any] | None = None
 
-    def note(self, path: Path, reason: str) -> None:
+    def note(self, path: PurePath, reason: str) -> None:
         if len(self.unobserved) < MAX_NOTICES:
             self.unobserved.append({"path": path.as_posix(), "reason": reason})
         else:
@@ -82,14 +88,26 @@ class PreflightReport:
                f"  {status}: {len(self.surfaces)} declarations in {self.manifests_read} supported manifests"]
         for surface in self.surfaces:
             ref = surface.reference
-            suffix = f" {json.dumps(ref.path)} ({ref.size_bytes} bytes)" if ref.path is not None else ""
+            suffix = ""
+            if ref.path is not None:
+                suffix = f" {json.dumps(ref.path)} ({ref.size_bytes} bytes"
+                if ref.content_sha256 is not None:
+                    suffix += f", sha256:{ref.content_sha256[:12]}"
+                suffix += ")"
+                if ref.observations:
+                    suffix += f" observations={','.join(ref.observations)}"
             out.append(f"  {surface.trigger} | {surface.mechanism} | "
                        f"{json.dumps(surface.manifest)}:{surface.location} | {ref.status}{suffix}")
         for issue in self.unobserved:
             out.append(f"  Unobserved: {json.dumps(issue['path'])} | {issue['reason']}")
         if self.omitted_notices:
             out.append(f"  {self.omitted_notices} additional notices omitted")
-        out.append("  Declarations describe possible execution. Script contents and runtime behavior are unobserved.")
+        if self.activity is not None:
+            from agentmetry.core.scanner.correlate import activity_lines
+
+            out.extend(activity_lines(self.activity))
+        out.append("  Declarations describe possible execution. Referenced scripts are hashed and")
+        out.append("  pattern-checked as data; contents stay out of the report and runtime behavior stays unobserved.")
         return out
 
 
@@ -155,6 +173,8 @@ def _manifest_type(relative: Path) -> str | None:
         return "npm"
     if len(parts) == 3 and parts[0] == ".devcontainer" and parts[-1] == "devcontainer.json":
         return "devcontainer"
+    if name in ("conftest.py", "tests/conftest.py"):
+        return "pytest"
     return MANIFEST_TYPES.get(name)
 
 
@@ -215,22 +235,24 @@ def _words(command: object) -> list[str] | None:
         return None
 
 
-def _reference(
-    root: Path, cwd: Path | None, command: object, root_markers: tuple[str, ...],
-) -> Reference:
-    """Check the path of a simple declared script without reading it."""
+def _script_path(
+    command: object, cwd: Path | None, root_markers: tuple[str, ...],
+) -> tuple[str, PurePosixPath | None]:
+    """Parse a simple declared script path. Returns (status, repo-relative path)."""
+    if cwd is not None:
+        cwd = Path(str(cwd))
     words = _words(command)
     if not words:
-        return Reference("not_resolved")
+        return "not_resolved", None
     first = words[0].replace("\\", "/")
     if first.lower().removesuffix(".exe") in INTERPRETERS and len(words) > 1:
         path = words[1].replace("\\", "/")
         if path.startswith("-"):
-            return Reference("not_resolved")
+            return "not_resolved", None
     elif "/" in first or PurePosixPath(first).suffix.lower() in SCRIPT_SUFFIXES:
         path = first
     else:
-        return Reference("not_identified")
+        return "not_identified", None
     # Recognize documented root markers only as a prefix. No arbitrary
     # variable expansion, and a shell string with single quotes stays opaque.
     if not isinstance(command, str) or "'" not in command:
@@ -240,13 +262,23 @@ def _reference(
                 cwd = Path(".")
                 break
     if not SCRIPT_PATH.fullmatch(path) or path.startswith("-"):
-        return Reference("not_resolved")
+        return "not_resolved", None
     candidate = PurePosixPath(path)
     if candidate.is_absolute() or PureWindowsPath(path).drive or ".." in candidate.parts:
-        return Reference("outside_or_parent_path")
+        return "outside_or_parent_path", None
     if not candidate.parts or cwd is None or ":" in path:
-        return Reference("not_resolved")
+        return "not_resolved", None
     relative = cwd / Path(*candidate.parts)
+    return "ok", PurePosixPath(relative.as_posix())
+
+
+def _reference(
+    root: Path, cwd: Path | None, command: object, root_markers: tuple[str, ...],
+) -> Reference:
+    """Check the path of a simple declared script on the local filesystem."""
+    status, relative = _script_path(command, cwd, root_markers)
+    if relative is None:
+        return Reference(status)
     current = root
     try:
         for part in relative.parts:
@@ -336,6 +368,10 @@ def _entries(
                 if not isinstance(command, str):
                     raise ValueError("npm lifecycle script is not a string")
                 yield f"scripts.{event}", "npm_install", "shell", command, relative.parent
+    elif kind == "pytest":
+        # pytest imports conftest.py at collection time; the file itself is
+        # the referenced script.
+        yield "file", "pytest_conftest", "import_time", [relative.name], relative.parent
     else:
         for event in CONTAINER_EVENTS:
             if event in doc:
@@ -344,6 +380,50 @@ def _entries(
                 yield event, "devcontainer_lifecycle", (
                     "host" if event == "initializeCommand" else "container"
                 ), doc[event], None
+
+
+class _ReadBudget:
+    """Bound manifest and script reads to one cumulative budget per scan."""
+
+    def __init__(
+        self,
+        read: Callable[[PurePosixPath, int], bytes | None],
+        report: PreflightReport,
+    ) -> None:
+        self._read = read
+        self._report = report
+        self._remaining = MAX_TOTAL_BYTES
+
+    def read(self, relative: PurePosixPath, kind: str) -> bytes | None:
+        limit = min(MAX_FILE_BYTES, self._remaining)
+        if limit == 0:
+            self._report.note(relative, "total_byte_limit")
+            return None
+        try:
+            raw = self._read(relative, limit)
+        except OSError:
+            self._report.note(relative, f"{kind}_unreadable")
+            return None
+        if raw is None or len(raw) > limit:
+            reason = f"{kind}_size_limit" if limit == MAX_FILE_BYTES else "total_byte_limit"
+            self._report.note(relative, reason)
+            return None
+        self._remaining -= len(raw)
+        return raw
+
+
+def _inspect_script(relative: PurePosixPath, raw: bytes) -> Reference:
+    digest, observations = script_inspect.inspect_bytes(raw, relative.suffix.lower())
+    return Reference("present_inspected", relative.as_posix(), len(raw), digest, observations)
+
+
+def _inspect_reference(budget: _ReadBudget, reference: Reference) -> Reference:
+    """Hash and pattern-check the file resolved from a declaration."""
+    if reference.status != "present_uninspected" or reference.path is None:
+        return reference
+    relative = PurePosixPath(reference.path)
+    raw = budget.read(relative, "script")
+    return reference if raw is None else _inspect_script(relative, raw)
 
 
 def _read_manifest(path: Path, limit: int) -> bytes | None:
@@ -371,18 +451,25 @@ def inspect_repository(target: Path) -> PreflightReport:
         report.note(Path("."), "expected_a_regular_directory")
         return report
 
-    remaining = MAX_TOTAL_BYTES
+    def read(relative: PurePosixPath, limit: int) -> bytes | None:
+        return _read_manifest(target / Path(*relative.parts), limit)
+
+    budget = _ReadBudget(read, report)
     for relative, kind in _manifests(target, report):
-        path = target / relative
-        limit = min(MAX_FILE_BYTES, remaining)
+        manifest_path = PurePosixPath(relative.as_posix())
+        raw = budget.read(manifest_path, "manifest")
+        if raw is None:
+            continue
         try:
-            raw = _read_manifest(path, limit)
-            if raw is None:
-                report.note(relative, "manifest_size_limit" if limit == MAX_FILE_BYTES else "total_byte_limit")
-                if limit != MAX_FILE_BYTES:
+            if kind == "pytest":
+                if len(report.surfaces) == MAX_SURFACES:
+                    report.note(relative, "surface_limit_reached")
                     return report
+                reference = _inspect_script(manifest_path, raw)
+                report.surfaces.append(
+                    Surface(relative.as_posix(), "file", "pytest_conftest", "import_time", reference))
+                report.manifests_read += 1
                 continue
-            remaining -= len(raw)
             text = raw.decode("utf-8-sig")
             if kind in ("tasks", "vscode_mcp", "devcontainer"):
                 text = _jsonc(text)
@@ -395,11 +482,9 @@ def inspect_repository(target: Path) -> PreflightReport:
                     report.note(relative, "surface_limit_reached")
                     return report
                 reference = (Reference("remote_uninspected") if mechanism == "remote"
-                             else _reference(target, cwd, command, markers))
+                             else _inspect_reference(budget, _reference(target, cwd, command, markers)))
                 report.surfaces.append(Surface(relative.as_posix(), location, trigger, mechanism, reference))
             report.manifests_read += 1
-        except OSError:
-            report.note(relative, "manifest_unreadable")
         except (ValueError, RecursionError):
             report.note(relative, "invalid_or_unsupported_manifest")
     return report

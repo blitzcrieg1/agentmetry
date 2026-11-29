@@ -5,9 +5,64 @@ All notable changes to Agentmetry are recorded here. The format follows
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) once out of
 alpha. While in **public alpha**, minor versions may carry breaking changes to
 APIs and integration surfaces. The canonical event schema is versioned
-separately (currently `1.2.0`) and changes additively.
+separately (currently `1.3.0`) and changes additively.
 
 ## [Unreleased]
+
+## [0.19.0] - 2026-11-28
+
+### Added
+
+- **Preflight follows one execution step into referenced scripts (#524).**
+  When a manifest names a local script, the preflight resolves it, reads it as
+  data, hashes it with SHA-256, and checks it against the same conservative
+  observation patterns used for skill scripts. The report records the status,
+  size, hash and observation names; script contents never reach it. A
+  referenced script that cannot be fetched leaves the rest of the scan intact
+  and the failure visible, and `conftest.py` files are inventoried as
+  `pytest_conftest` alongside the existing `pytest` handling.
+
+- **Read-only GitHub preflight at a pinned commit (#525).** `agentmetry scan
+  --github OWNER/REPO@SHA` inspects a remote repository exactly as the local
+  preflight does, without cloning it and without executing anything from it.
+  The tree is walked through the GitHub API, symlinks are skipped, and any
+  failure to fetch a referenced script keeps the partial result with the gap
+  recorded. When GitHub truncates a large tree or the scan hits its limits, the
+  report says which files were not examined rather than presenting partial
+  coverage as complete.
+
+- **Preflight correlates with recorded sessions (#526).** `agentmetry scan
+  --with-trail` joins the preflight report with what the recorder observed in
+  that workspace: tool-call counts by tool name, detection counts by rule, and
+  a same-directory activity label for findings whose observed file was also
+  read or written during recorded sessions. The correlation uses aggregate
+  counts only; no recorded event values, arguments or file contents enter the
+  report.
+
+- **Canonical event schema 1.3.0 (#526).** The schema version moves from 1.2.0
+  to 1.3.0 with one additive field: `workspace_sha256`, a SHA-256 digest of
+  the session workspace path computed inside the hook process. The digest lets
+  a preflight report be correlated with recorded sessions on the same machine
+  while the workspace path itself is never stored or sent. Events without the
+  field remain valid at 1.3.0.
+
+## [0.18.2] - 2026-11-28
+
+### Added
+
+- **Skill scanning includes script files.** `agentmetry scan` inspects
+  script files in supported skill bundles and reports when scan limits leave
+  files unexamined (#519).
+
+### Fixed
+
+- **Heartbeats flag audit trail integrity and anchor freshness problems.**
+  The heartbeat checks the latest 200 trail records and flags a broken tail or a
+  configured anchor log with a stale or missing checkpoint. Full and tail
+  verification both reject malformed sequence values (#518).
+- **Changing execute permissions no longer triggers the staging sequence.**
+  A download followed by a reported run with the same basename is still a
+  finding. The alert describes the name match and leaves file identity unverified.
 
 ## [0.18.1] - 2026-11-28
 
@@ -3305,6 +3360,7 @@ tamper-evident JSONL trail you own.
   unmanaged ChatGPT or an IDE with hooks disabled.
 
 [Unreleased]: https://github.com/blitzcrieg1/agentmetry/compare/v0.18.0...HEAD
+[0.18.2]: https://github.com/blitzcrieg1/agentmetry/compare/v0.18.1...v0.18.2
 [0.18.0]: https://github.com/blitzcrieg1/agentmetry/compare/v0.17.0...v0.18.0
 [0.16.0]: https://github.com/blitzcrieg1/agentmetry/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/blitzcrieg1/agentmetry/compare/v0.14.0...v0.15.0

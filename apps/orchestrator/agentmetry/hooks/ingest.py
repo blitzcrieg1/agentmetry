@@ -2259,6 +2259,18 @@ def map_hook(hook_name: str, data: dict[str, Any]) -> dict[str, Any] | None:
         account = account_for_hook(str(payload.get("source_app") or source), data)
         if account:
             payload["account"] = account
+        # Workspace digest: the path is hashed here, in-process, so the
+        # recorder can correlate sessions with a scanned workspace without
+        # the path itself ever crossing the wire.
+        cwd = str(_pick(data, "cwd", "Cwd", default="") or "")
+        if not cwd:
+            tool_input = data.get("tool_input") or data.get("toolInput")
+            if isinstance(tool_input, dict):
+                cwd = str(_pick(tool_input, "cwd", "Cwd", default="") or "")
+        if cwd:
+            from agentmetry.core.audit.hashing import workspace_digest
+
+            payload["workspace_sha256"] = workspace_digest(cwd)
     # Hash tool args in-process so plaintext never crosses the wire.
     payload = _hash_tool_args(payload)
     adapter_override = os.environ.get("AGENTMETRY_ADAPTER", "").strip()

@@ -341,3 +341,15 @@ def test_model_fields_are_bounded_on_both_ingest_paths():
     for event in (build_external_canonical(payload), build_external_canonical(_survives(payload))):
         assert event["model"]["id"] == "m" * 256
         assert event["model"]["provider"] == "p" * 256
+
+
+def test_workspace_digest_survives_ingest_and_reaches_canonical():
+    from agentmetry.core.audit.external import build_external_canonical
+
+    digest = "ab" * 32
+    payload = {"source_app": "codex", "event_type": "session_start", "workspace_sha256": digest}
+    kept = _survives(payload)
+    assert kept["workspace_sha256"] == digest
+    event = build_external_canonical(kept)
+    assert event["workspace_sha256"] == digest
+    assert event["schema_version"] == "1.3.0"
