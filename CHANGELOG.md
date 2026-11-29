@@ -9,6 +9,25 @@ separately (currently `1.3.0`) and changes additively.
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-11-29
+
+### Added
+
+- **CI/CD pipeline file writes are labelled.** A write that targets a CI/CD
+  pipeline file, such as a GitHub Actions workflow, a GitLab CI configuration
+  or a pipeline script, carries the `edits_ci_config` observation and an
+  ATT&CK T1562 (Impair Defenses) mapping. The label is an observation only: on
+  a mixed call it never replaces a credential or network mapping, so a
+  pipeline edit that also moves credentials still fires the existing
+  `credential-exfil` rule, while a routine pipeline edit followed by a push
+  stays quiet. Community contribution by @rumangsanya (#521), the first
+  slice of #317.
+
+- **Two corpus cases cover the new label.** An attack case pairs a CI write
+  with exfiltration, and a benign case pairs a routine pipeline edit with a
+  push. The bundled benchmark grows to 122 cases with 64 expected findings,
+  still zero misses and zero false positives.
+
 ## [0.19.0] - 2026-11-28
 
 ### Added
