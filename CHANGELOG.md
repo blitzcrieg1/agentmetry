@@ -9,6 +9,27 @@ separately (currently `1.3.0`) and changes additively.
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-11-30
+
+### Added
+
+- **Typosquatted and off-registry package installs are labelled.** A shell
+  command that installs a package within a small edit distance of a popular
+  PyPI or npm name, fetches from a URL or VCS reference instead of a trusted
+  registry, or points an index flag at an untrusted host, carries the
+  `suspicious_pkg_install` observation and an ATT&CK T1195.002 (Compromise
+  Software Supply Chain) mapping. The label is an observation only: no rule
+  fires from it, credential and network mappings survive on mixed calls, and
+  quoted prose mentioning an install stays quiet. Runtime detection reuses
+  the pre-run scanner's typosquat vocabulary, so the two cannot disagree.
+  Community contribution by @anhdttlop9a8-hue (#530), a slice of #317.
+
+- **Two corpus cases cover the new label.** An attack case pairs a
+  typosquatted install with credential exfiltration and still fires
+  `credential-exfil`; a benign case installs legitimate registry packages
+  and stays quiet. The bundled benchmark grows to 124 cases with 65
+  expected findings, still zero misses and zero false positives.
+
 ## [0.20.0] - 2026-11-29
 
 ### Added
