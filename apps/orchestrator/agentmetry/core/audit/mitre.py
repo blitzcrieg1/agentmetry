@@ -312,7 +312,11 @@ def get_mitre_mapping(
         lang_net = False
         if shell:
             shell_words = mask_literals(shell)
-            if kind == "command" and shell_writes_self_config(shell, shell_words):
+            if (
+                kind == "command"
+                and shell_writes_self_config(shell, shell_words)
+                and not _reaches_remote_host(shell)
+            ):
                 return _SELF_CONFIG
             # A CI write that also phones home is exfiltration wearing a
             # pipeline edit, not defense evasion: the T1562 return here ran
@@ -345,7 +349,11 @@ def get_mitre_mapping(
             # credential inside the payload is a trait with no T1552 (#40).
             for payload in inline_decoded_commands(shell):
                 payload_words = mask_literals(payload)
-                if kind == "command" and shell_writes_self_config(payload, payload_words):
+                if (
+                    kind == "command"
+                    and shell_writes_self_config(payload, payload_words)
+                    and not _reaches_remote_host(payload)
+                ):
                     return _SELF_CONFIG
                 # Same gate as the plain-shell return above: a decoded payload
                 # that writes a pipeline file *and* reaches a remote host keeps
