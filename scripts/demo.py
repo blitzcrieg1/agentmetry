@@ -19,5 +19,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "apps" / "orches
 
 from agentmetry.demo import main  # noqa: E402
 
+
+def run_demo() -> int:
+    """Entry point for the demo script."""
+    return main()
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(run_demo())
