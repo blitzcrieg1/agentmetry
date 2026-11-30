@@ -14,7 +14,6 @@ import {
   useNodesState,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { useTheme } from "next-themes";
 import { Ban, Monitor, Plus, ShieldAlert, TerminalSquare } from "lucide-react";
 import { AgentMark } from "@/components/ui/agent-mark";
 import { FAMILY_ICON } from "@/components/investigation/family-icon";
@@ -137,7 +136,6 @@ export function ActivityCanvas({
   onExpand: (familyKey: string) => void;
   layoutKey: string;
 }) {
-  const { resolvedTheme } = useTheme();
   const graph = orientation === "vertical";
 
   const initialNodes = useMemo<Node<EntityData>[]>(
@@ -203,7 +201,6 @@ export function ActivityCanvas({
         fitViewOptions={{ padding: 0.2, maxZoom: 1.1 }}
         minZoom={0.2}
         maxZoom={2}
-        colorMode={resolvedTheme === "dark" ? "dark" : "light"}
         className="!bg-transparent"
       >
         <Background variant={BackgroundVariant.Dots} gap={18} size={1} color="hsl(var(--border))" />
