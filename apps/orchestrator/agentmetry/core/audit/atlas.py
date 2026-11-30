@@ -196,6 +196,13 @@ DETECTION_ATLAS: dict[str, dict[str, str]] = {
     # websites". The rule cannot prove intent, and neither does the label: it
     # says which technique this is evidence of, not that an adversary exists.
     "untrusted-input-then-risky-action": INDIRECT_PROMPT_INJECTION,
+    # A server whose tool digest moved was then called in the same session.
+    # The move alone already carries this block on its `mcp_schema` event,
+    # where it names a candidate: servers ship honest updates, and a changed
+    # fingerprint is not yet a technique. The rule is the pairing — change,
+    # then use — and the pairing is the completed rug pull, which is why the
+    # same block appears at both levels without the two disagreeing.
+    "mcp-schema-change-then-use": RUG_PULL,
 }
 
 #: ATLAS id grammar, for validating analyst-supplied overrides. Four digits,
