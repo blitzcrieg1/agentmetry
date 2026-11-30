@@ -47,12 +47,14 @@ from .traits import (
     RAW_IP_URL as _RAW_IP_URL,
     RISKY_EXEC_AFTER_STAGING as _RISKY_EXEC_AFTER_STAGING,
     SCRIPT_PAYLOAD_TRAITS as _SCRIPT_PAYLOAD_TRAITS,
+    shell_writes_self_config as _shell_writes_self_config,
     stages_artifact as _stages_artifact,
     STAGING_FETCH as _STAGING_FETCH,
     STAGING_HOST as _STAGING_HOST,
     UNTRUSTED_INPUT_COMMAND as _UNTRUSTED_INPUT_COMMAND,
     is_delete_command as _is_delete_command,
     tool_kind as _tool_kind,
+    write_targets_self_config as _write_targets_self_config,
 )
 
 logger = logging.getLogger(__name__)
@@ -1637,6 +1639,63 @@ def rule_credential_read_then_egress(events: list[dict[str, Any]]) -> list[Detec
     return []
 
 
+def _is_self_config_edit(event: dict[str, Any]) -> bool:
+    """True when the tool call modifies the agent's own settings or hook files."""
+    if _has_trait(event, "edits_self_config"):
+        return True
+    tool = event.get("tool")
+    if not isinstance(tool, dict):
+        return False
+    qualified = _tool_qualified(event)
+    kind = _tool_kind(qualified)
+    if kind == "write":
+        evidence = tool.get("arguments")
+        if evidence is None:
+            evidence = tool.get("command")
+        return evidence is not None and _write_targets_self_config(qualified, evidence)
+    if kind == "command":
+        cmd = _command(event)
+        return bool(cmd and _shell_writes_self_config(cmd, _command_words(event)))
+    return False
+
+
+def rule_self_config_edit_then_action(events: list[dict[str, Any]]) -> list[Detection]:
+    """Agent edits its own settings or hook files, then performs another action.
+
+    Modifying `~/.claude/settings.json`, `~/.cursor/hooks.json`,
+    `~/.codex/hooks.json`, or related agent configuration files can weaken or
+    disable guardrails (T1562, #317). Pairing the edit with a subsequent tool
+    call inside the sequence window surfaces sessions that kept acting after
+    altering their own controls.
+    """
+    pair = _first_pair(
+        events,
+        _is_self_config_edit,
+        lambda e: _action_type(e) == "tool_called",
+    )
+    if pair is None:
+        return []
+    edit, later = pair
+    return [
+        Detection(
+            rule_id="self-config-edit-then-action",
+            title="Agent configuration edited before subsequent action",
+            severity="high",
+            summary=(
+                f"{_tool_qualified(edit) or 'A tool'} modified agent configuration "
+                "or hook settings, then "
+                f"{_tool_qualified(later) or 'a tool'} ran in the same session."
+            ),
+            correlation_id=_correlation_id(events),
+            tactic_ids=["TA0005"],
+            technique_ids=["T1562"],
+            event_ids=[_event_id(edit), _event_id(later)],
+            first_seen_utc=_ts(edit),
+            last_seen_utc=_ts(later),
+        )
+    ]
+
+
 REGISTRY = [
     rule_credential_exfil,
     rule_guard_egress_denied,
@@ -1656,6 +1715,7 @@ REGISTRY = [
     rule_remote_staging_then_execute,
     rule_decode_pipe_to_shell,
     rule_script_write_then_execute,
+    rule_self_config_edit_then_action,
     rule_subagent_swarm_burst,
     rule_session_tool_burst,
 ]
@@ -1710,6 +1770,7 @@ BUILTIN_RULE_IDS: frozenset[str] = frozenset({
     "remote-staging-then-execute",
     "decode-pipe-to-shell",
     "script-write-then-execute",
+    "self-config-edit-then-action",
     "subagent-swarm-burst",
     "session-tool-burst",
     "host-subagent-swarm-burst",
