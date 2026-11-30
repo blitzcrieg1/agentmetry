@@ -82,6 +82,7 @@ sequenceDiagram
 | `script-write-then-execute` | high | A script write whose body classified as a payload (credential read, pipe to shell, encoded command), then a later execution of that same file in the session. The body is hashed; only traits and the basename are kept |
 | `pr-merged-without-review` | critical | A pull request merged with no preceding read of its diff (T1195.002) |
 | `untrusted-input-then-risky-action` | high | Session ingested externally-authored content (a GitHub issue, a fetched page) → then performed a risky action |
+| `mcp-schema-change-then-use` | high | An MCP server's advertised tool digest changed (an `mcp_schema` event, AML.T0109) → then a successful call to that same server in the session. A call to a different server, a call that only precedes the change, and a change nobody then uses do not pair |
 | `destructive-delete-burst` | high | 5+ deletions within 10 minutes in one session, by technique or command (`rm -rf`) |
 | `discovery-then-collect` | medium | Filesystem recon burst (TA0007) → data collection |
 | `session-tool-burst` | high if unattended, else medium | Unusually dense tool activity in one session, measured over a time window rather than a session total. High only when an autonomous or scheduled session produced it: interactive agents cross the threshold routinely (#172) |
