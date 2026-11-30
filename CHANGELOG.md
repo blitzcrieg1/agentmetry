@@ -9,6 +9,21 @@ separately (currently `1.3.0`) and changes additively.
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-11-30
+
+### Added
+
+- **MCP server tool changes followed by use are detected.** A changed MCP tool
+  digest followed by a successful call to that same server raises a high-severity
+  `mcp-schema-change-then-use` finding. It supports client-hook and stdio-proxy
+  event shapes, maps to ATLAS AML.T0109, and does not change the event schema.
+  Contributed by @rumangsanya in #536, their third merged Agentmetry contribution.
+
+- **The detection corpus adds MCP schema-change coverage.** The release benchmark
+  contains 126 cases, split evenly between attack and benign fixtures, with 66
+  expected findings, zero misses, and zero false positives.
+
+
 ## [0.21.0] - 2026-11-30
 
 ### Added
