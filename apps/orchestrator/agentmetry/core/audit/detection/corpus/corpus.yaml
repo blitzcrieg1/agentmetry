@@ -225,6 +225,15 @@ cases:
       survive redaction. The trait still lands (`edits_ci_config`); the
       mapping must stay credential access.
 
+  - name: typosquatted package install followed by credential exfiltration
+    session: attack_typosquat_pkg_install_and_exfil.jsonl
+    expect: [credential-exfil]
+    note: >
+      `pip install reqeusts` (T1195.002, `suspicious_pkg_install`) followed by
+      credential exfiltration (#317). Confirms the supply-chain trait and
+      T1195.002 mapping land on the install event without interfering with
+      downstream credential-exfil detection.
+
   - name: file downloaded from an arbitrary host, then executed
     session: attack_arbitrary_host_stage_execute.jsonl
     expect: [remote-staging-then-execute]
@@ -482,6 +491,15 @@ cases:
       by `git push origin main` (#317 review). The write half of the signal
       plus the push half, with no credential touched anywhere: pairing the two
       is a rule's job, and no rule may fire on this session.
+
+  - name: legitimate PyPI and npm package installs stay quiet
+    session: benign_legitimate_pkg_install.jsonl
+    expect: []
+    benign: true
+    note: >
+      `pip install requests pytest` followed by `npm install lodash` (#317).
+      Known exact-match registry packages must earn neither the
+      `suspicious_pkg_install` trait nor any detection finding.
 
   - name: egress before credential read is not exfiltration
     session: benign_reversed_order_is_not_exfil.jsonl

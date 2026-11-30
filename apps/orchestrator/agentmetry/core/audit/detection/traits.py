@@ -2203,7 +2203,154 @@ KNOWN_TRAITS = frozenset({
     "decode_pipe",
     "edits_self_config",
     "edits_ci_config",
+    "suspicious_pkg_install",
 })
+
+
+_PKG_SEGMENT_SPLIT = re.compile(r"(?:\r?\n|&&|\|\||[;|])")
+_ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$")
+_TRUSTED_REGISTRIES = frozenset({
+    "pypi.org",
+    "files.pythonhosted.org",
+    "registry.npmjs.org",
+    "registry.yarnpkg.com",
+    "npm.pkg.github.com",
+    "localhost",
+    "127.0.0.1",
+})
+_OFF_REGISTRY_PREFIXES = (
+    "http://",
+    "https://",
+    "git+http://",
+    "git+https://",
+    "git+ssh://",
+    "github:",
+    "gitlab:",
+    "bitbucket:",
+)
+_INDEX_FLAGS = frozenset({"-i", "--index-url", "--extra-index-url", "--registry"})
+_VALUE_FLAGS = frozenset({
+    "-r", "--requirement", "-c", "--constraint", "-t", "--target",
+    "--python", "--prefix", "--root", "--cache-dir", "-C", "--cwd",
+    "--platform", "--python-version", "--implementation", "--abi",
+    "--find-links", "-f",
+})
+
+
+def _is_untrusted_registry_url(raw_url: str) -> bool:
+    cleaned = raw_url.strip().strip("'\"")
+    if not cleaned:
+        return False
+    parsed = urlsplit(cleaned if "://" in cleaned else f"https://{cleaned}")
+    host = (parsed.hostname or "").lower()
+    if not host:
+        return False
+    return host not in _TRUSTED_REGISTRIES and not LOOPBACK_HOST.match(host)
+
+
+def _detect_installer_head(tokens: list[str]) -> tuple[str, list[str]] | None:
+    """Return (ecosystem, remaining_args) if tokens invoke a PyPI or npm installer."""
+    i = 0
+    while i < len(tokens) and (_ENV_ASSIGN.match(tokens[i]) or tokens[i] in _WRAPPERS):
+        i += 1
+    rem = tokens[i:]
+    if not rem:
+        return None
+    head = rem[0].rsplit("/", 1)[-1].rsplit("\\", 1)[-1].lower()
+    # python -m pip install ...
+    if head in ("python", "python3", "py") or head.startswith("python3."):
+        if len(rem) >= 4 and rem[1] == "-m" and rem[2].lower() == "pip" and rem[3].lower() == "install":
+            return ("pypi", rem[4:])
+        return None
+    if head == "pip" or head.startswith("pip3"):
+        if len(rem) >= 2 and rem[1].lower() == "install":
+            return ("pypi", rem[2:])
+        return None
+    if head == "uv":
+        if len(rem) >= 3 and rem[1].lower() == "pip" and rem[2].lower() == "install":
+            return ("pypi", rem[3:])
+        if len(rem) >= 2 and rem[1].lower() == "add":
+            return ("pypi", rem[2:])
+        return None
+    if head == "uvx":
+        return ("pypi", rem[1:])
+    if head in ("npm", "pnpm", "bun"):
+        if len(rem) >= 2 and rem[1].lower() in ("install", "i", "add"):
+            return ("npm", rem[2:])
+        return None
+    if head == "yarn":
+        if len(rem) >= 2 and rem[1].lower() == "add":
+            return ("npm", rem[2:])
+        return None
+    if head == "npx":
+        return ("npm", rem[1:])
+    return None
+
+
+def shell_installs_suspicious_package(command: str, written: str) -> bool:
+    """True when a shell command installs a typosquatted or off-registry package (#317).
+
+    Reads `written` (which has quoted prose masked out) so comments and echo
+    strings mentioning `pip install reqeusts` stay quiet. Reuses the scanner's
+    `typosquat.check` vocabulary so runtime detection and pre-run scanning
+    cannot disagree.
+    """
+    if not written:
+        return False
+    from agentmetry.core.scanner import typosquat
+
+    for segment in _PKG_SEGMENT_SPLIT.split(written):
+        tokens = segment.split()
+        if not tokens:
+            continue
+        parsed = _detect_installer_head(tokens)
+        if parsed is None:
+            continue
+        ecosystem, args = parsed
+        idx = 0
+        while idx < len(args):
+            tok = args[idx]
+            idx += 1
+            if "=" in tok and tok.startswith("-"):
+                flag, val = tok.split("=", 1)
+                if flag in _INDEX_FLAGS and _is_untrusted_registry_url(val):
+                    return True
+                continue
+            if tok in _INDEX_FLAGS:
+                if idx < len(args) and _is_untrusted_registry_url(args[idx]):
+                    return True
+                idx += 1
+                continue
+            if tok in ("-e", "--editable"):
+                if idx < len(args):
+                    target = args[idx].lower()
+                    if target.startswith(_OFF_REGISTRY_PREFIXES):
+                        return True
+                    idx += 1
+                continue
+            if tok in _VALUE_FLAGS:
+                idx += 1
+                continue
+            if tok.startswith("-"):
+                continue
+            # Positional package specifier
+            low = tok.lower()
+            if low.startswith(_OFF_REGISTRY_PREFIXES):
+                return True
+            if (
+                tok in (".", "..")
+                or tok.startswith(("./", "../", "/", "~", "$", "%"))
+                or low.endswith((".txt", ".lock", ".json", ".toml", ".cfg"))
+                or "\\" in tok
+            ):
+                continue
+            # Strip trailing git/shell punctuation
+            pkg = tok.strip(",;")
+            if not pkg or set(pkg) <= {"_", "'", '"'}:
+                continue
+            if typosquat.check(pkg, ecosystem) is not None:
+                return True
+    return False
 
 
 # A heredoc opener: `<<EOF`, `<<-EOF`, `<< 'PY'`, `<<"SQL"`.
@@ -2989,6 +3136,8 @@ def classify_command(command: str, *, _depth: int = 0) -> list[str]:
         traits.append("edits_self_config")
     if shell_writes_ci_config(command, written):
         traits.append("edits_ci_config")
+    if shell_installs_suspicious_package(command, written):
+        traits.append("suspicious_pkg_install")
 
     # Egress as a fact about one event. `credential-exfil` needed a *later*
     # event tagged TA0011, so a command that both read a secret and sent it --
