@@ -4,10 +4,10 @@ ATT&CK describes what one tool call did. ATLAS at the detection level describes
 the adversary technique the sequence is evidence of, which is a claim only a
 rule is in a position to make.
 
-The mapping is deliberately one rule wide. Of the published rules, one
-describes an ATLAS technique; the rest are host and operations behaviour that
-ATT&CK already covers, and labelling those would put an AI-threat technique on
-a shell command. Most of this file exists to hold that line, because the
+The mapping is deliberately narrow. Of the published rules, two describe an
+ATLAS technique; the rest are host and operations behaviour that ATT&CK
+already covers, and labelling those would put an AI-threat technique on a
+shell command. Most of this file exists to hold that line, because the
 pressure on a taxonomy field is always to fill it in.
 
 Ids resolved by name against ATLAS content release 2026.07, format-version
@@ -205,14 +205,21 @@ def test_no_other_built_in_rule_is_mapped(rule_id: str):
     assert "atlas" not in event["detection"]
 
 
-def test_exactly_one_built_in_rule_is_mapped():
+def test_exactly_two_built_in_rules_are_mapped():
     """A guard on scope, not on correctness.
 
     Adding an entry should be a decision somebody makes on purpose, with an id
     resolved against the pinned release. If this number moves, the mapping
     grew, and this test is where that gets noticed.
+
+    The second entry arrived with #317's `mcp-schema-change-then-use`: the
+    issue names AML.T0109 for it, and the id was already resolved against the
+    pinned 2026.07 release for the `mcp_schema` event block it pairs with.
     """
-    assert set(DETECTION_ATLAS) == {"untrusted-input-then-risky-action"}
+    assert set(DETECTION_ATLAS) == {
+        "untrusted-input-then-risky-action",
+        "mcp-schema-change-then-use",
+    }
 
 
 def test_an_unknown_rule_id_is_not_mapped():
