@@ -213,7 +213,8 @@ def test_readme_rule_count_matches_the_registry():
     words = {
         12: "twelve", 13: "thirteen", 14: "fourteen",
         15: "fifteen", 16: "sixteen", 17: "seventeen", 18: "eighteen",
-        19: "nineteen", 20: "twenty",
+        19: "nineteen", 20: "twenty", 21: "twenty-one", 22: "twenty-two",
+        23: "twenty-three", 24: "twenty-four", 25: "twenty-five",
     }
     published = len(BUILTIN_RULE_IDS)
     correct = words[published]
