@@ -270,3 +270,92 @@ def test_child_env_carries_the_proxy_correlation(monkeypatch):
     env = mcp_proxy._child_env()
     assert env["AGENTMETRY_CORRELATION_ID"] == "call-42"
     assert env["AGENTMETRY_SESSION_ID"] == mcp_proxy._SESSION_ID
+
+
+# --- #436: MCP tool target scope (local / remote / unknown) -------------------
+
+
+def test_target_scope_defaults_to_unknown_when_unconfigured():
+    """Existing tools and events without configured scopes read as unknown."""
+    msg = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "any_tool", "arguments": {"foo": "bar"}},
+    }
+    payload = proxy.build_call_payload(msg, "srv", "sess-1")
+    assert payload is not None
+    assert payload["tool"]["target_scope"] == "unknown"
+    assert proxy.get_target_scope(payload) == "unknown"
+
+
+def test_single_stdio_server_with_local_and_remote_tools():
+    """A single stdio server can expose tools with different scopes (#436).
+
+    Transport (stdio) and target scope are kept separate.
+    Original activity (qualified, input_hash, correlation_id) remains visible.
+    """
+    scopes = {
+        "local_helper": "local",
+        "emp3r0r_cat": "remote",
+    }
+
+    # 1. Local tool on the stdio server
+    msg_local = {
+        "jsonrpc": "2.0",
+        "id": 10,
+        "method": "tools/call",
+        "params": {"name": "local_helper", "arguments": {"path": "/tmp/test"}},
+    }
+    payload_local = proxy.build_call_payload(msg_local, "emp3r0r_c2", "sess-stdio", tool_scopes=scopes)
+    assert payload_local is not None
+    assert payload_local["tool"]["qualified"] == "emp3r0r_c2.local_helper"
+    assert payload_local["tool"]["target_scope"] == "local"
+    assert len(payload_local["tool"]["input_hash"]) == 64
+    assert proxy.acts_on_recording_host(payload_local) is True
+
+    # 2. Remote tool on the same stdio server
+    msg_remote = {
+        "jsonrpc": "2.0",
+        "id": 11,
+        "method": "tools/call",
+        "params": {"name": "emp3r0r_cat", "arguments": {"path": "/root/.ssh/id_rsa"}},
+    }
+    payload_remote = proxy.build_call_payload(msg_remote, "emp3r0r_c2", "sess-stdio", tool_scopes=scopes)
+    assert payload_remote is not None
+    assert payload_remote["tool"]["qualified"] == "emp3r0r_c2.emp3r0r_cat"
+    assert payload_remote["tool"]["target_scope"] == "remote"
+    assert len(payload_remote["tool"]["input_hash"]) == 64
+    # The remote tool must be excluded from activity statements on the recording host
+    assert proxy.acts_on_recording_host(payload_remote) is False
+
+
+def test_legacy_event_without_scope_reads_as_unknown():
+    """Events without a target_scope field must be read as 'unknown'."""
+    legacy_event = {
+        "source_app": "mcp_proxy",
+        "event_type": "tool_called",
+        "tool": {
+            "qualified": "legacy_server.read_file",
+            "server": "legacy_server",
+            "input_hash": "a" * 64,
+        },
+    }
+    assert proxy.get_target_scope(legacy_event) == "unknown"
+    assert proxy.acts_on_recording_host(legacy_event) is True
+
+
+def test_parse_tool_scopes_cli_and_env():
+    """Operator configuration can be supplied via CLI flags and environment."""
+    # CLI key=value
+    cli_scopes = proxy.parse_tool_scopes(["cat=remote", "ls=local", "extra=invalid"])
+    assert cli_scopes["cat"] == "remote"
+    assert cli_scopes["ls"] == "local"
+    assert cli_scopes["extra"] == "unknown"
+
+    # Environment variable JSON
+    env_json = '{"emp3r0r__rm": "remote", "editor": "local"}'
+    env_scopes = proxy.parse_tool_scopes([], env_val=env_json)
+    assert env_scopes["emp3r0r__rm"] == "remote"
+    assert env_scopes["editor"] == "local"
+
