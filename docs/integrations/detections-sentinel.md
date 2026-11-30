@@ -45,6 +45,7 @@ the benchmark corpus emits, for reference only.
 | `subagent-swarm-burst` | high | T1059 |
 | `host-subagent-swarm-burst` | high | T1059 |
 | `untrusted-input-then-risky-action` | high | T1071.001 |
+| `mcp-schema-change-then-use` | high | AML.T0109 (ATLAS) |
 | `discovery-then-collect` | medium | T1083, T1005 |
 | `off-hours-activity` | medium | from the triggering event |
 
