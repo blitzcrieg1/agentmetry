@@ -7,6 +7,10 @@ alpha. While in **public alpha**, minor versions may carry breaking changes to
 APIs and integration surfaces. The canonical event schema is versioned
 separately (currently `1.3.0`) and changes additively.
 
+Each release states its ruleset fingerprint, the hash `agentmetry dogfood` uses
+to tell whether two weeks measured the same rules. The lines for 0.14.0 to
+0.22.0 were added on 2026-12-01, computed from the tagged sources.
+
 ## [Unreleased]
 
 ### Added
@@ -37,6 +41,8 @@ separately (currently `1.3.0`) and changes additively.
 
 ## [0.22.0] - 2026-11-30
 
+Ruleset fingerprint: `12f089ec97f280a5`, changed from 0.21.0.
+
 ### Added
 
 - **MCP server tool changes followed by use are detected.** A changed MCP tool
@@ -51,6 +57,8 @@ separately (currently `1.3.0`) and changes additively.
 
 
 ## [0.21.0] - 2026-11-30
+
+Ruleset fingerprint: `2cd630aceccbf473`, changed from 0.20.0.
 
 ### Added
 
@@ -73,6 +81,8 @@ separately (currently `1.3.0`) and changes additively.
 
 ## [0.20.0] - 2026-11-29
 
+Ruleset fingerprint: `e20cd33348cdd990`, changed from 0.19.0.
+
 ### Added
 
 - **CI/CD pipeline file writes are labelled.** A write that targets a CI/CD
@@ -91,6 +101,8 @@ separately (currently `1.3.0`) and changes additively.
   still zero misses and zero false positives.
 
 ## [0.19.0] - 2026-11-28
+
+Ruleset fingerprint: `f5f49c666fb3a208`, unchanged from 0.18.2.
 
 ### Added
 
@@ -129,6 +141,8 @@ separately (currently `1.3.0`) and changes additively.
 
 ## [0.18.2] - 2026-11-28
 
+Ruleset fingerprint: `f5f49c666fb3a208`, changed from 0.18.1.
+
 ### Added
 
 - **Skill scanning includes script files.** `agentmetry scan` inspects
@@ -146,6 +160,8 @@ separately (currently `1.3.0`) and changes additively.
   finding. The alert describes the name match and leaves file identity unverified.
 
 ## [0.18.1] - 2026-11-28
+
+Ruleset fingerprint: `a941ac92a9b69d25`, changed from 0.18.0.
 
 This release updates the recorder for [Agentmetry Guard v0.3.0](https://github.com/blitzcrieg1/agentmetry-guard/releases/tag/v0.3.0)
 and corrects Claude Code approval evidence. The canonical schema remains 1.2.0.
@@ -178,6 +194,8 @@ Thanks to [Philip](https://github.com/zedoraps) for the Claude Code fixes (#513,
 - **Subagents started in current Claude Code are counted again.** Claude Code renamed the tool that starts a subagent from `Task` to `Agent`. Agentmetry only recognized `Task`, so it recorded no subagent starts, and the `subagent-swarm-burst` rule could not fire. Both names count now.
 
 ## [0.18.0] - 2026-11-27
+
+Ruleset fingerprint: `0aa5fff7ca9e474d`, changed from 0.17.0.
 
 Child-process egress visibility: the new agentmetry-guard sidecar
 (github.com/blitzcrieg1/agentmetry-guard, experimental, zero-dependency Rust)
@@ -220,6 +238,8 @@ expected firings, 0 missed / 0 false positives; 3052 tests; Sigma pack 30 rules.
 
 ## [0.17.0] - 2026-11-26
 
+Ruleset fingerprint: `0fe872d176eddd56`, unchanged from 0.16.0.
+
 Second community release in two days: five more provider key DLP rules and the
 opt-in canary honeytoken command, both from bounty contributors. Benchmark:
 107 cases, 0 missed, 0 false positives; 3013 tests.
@@ -237,6 +257,8 @@ opt-in canary honeytoken command, both from bounty contributors. Benchmark:
   near-miss test that must stay silent (#488, #489).
 
 ## [0.16.0] - 2026-11-26
+
+Ruleset fingerprint: `0fe872d176eddd56`, changed from 0.15.0.
 
 This release raises repeated tool denials to high severity in the bundled
 policy and updates data loss prevention (DLP) rules for OpenAI and Google
@@ -276,6 +298,8 @@ misses and zero false positives.
 
 ## [0.15.0] - 2026-11-25
 
+Ruleset fingerprint: `b8902cf12243cc36`, changed from 0.14.0.
+
 This community release includes six merged pull requests credited to three
 external contributors. The detection corpus grew from 90 to 104 cases, with
 zero misses and zero false positives (15 rules covered, 55 expected firings,
@@ -312,6 +336,8 @@ zero misses and zero false positives (15 rules covered, 55 expected firings,
   that stay silent (#433, #470).
 
 ## [0.14.0] - 2026-11-24
+
+Ruleset fingerprint: `01e0a0c3339f6d80`, unchanged from 0.13.0.
 
 This release opens GitHub Sponsors, documents the Hugging Face URL-form
 behavior from the Show and Tell thread, and tightens session tree and AGT
@@ -353,7 +379,7 @@ adapter evidence.
 - CI tolerates an upstream scorecard-action ghcr.io outage instead of
   failing unrelated PRs (#453).
 
-## [0.13.0]
+## [0.13.0] - 2026-11-18
 
 This release improves how detection rules use successful tool outcomes and
 adds offline preflight checks for repositories and Python wheels.

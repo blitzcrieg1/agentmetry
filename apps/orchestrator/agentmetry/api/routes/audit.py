@@ -124,6 +124,15 @@ class IngestOperatorBody(BaseModel):
     id: str = ""
     source: str = ""
 
+    @field_validator("source", mode="before")
+    @classmethod
+    def _clamp_source(cls, v: Any) -> str:
+        # Only known claim strings survive the wire; anything else is recorded
+        # as a plain client claim, never as a trusted provenance label.
+        from agentmetry.core.audit.run_context import sanitize_client_source
+
+        return sanitize_client_source(v)
+
 
 class IngestModelBody(BaseModel):
     """The model a capture surface reports. A claim, not proof of what served it.
