@@ -71,7 +71,6 @@ def test_tool_kind(qualified, kind):
         ("Write", r"C:\proj\market-bot\.env"),
         ("cursor.Write", "/home/dev/app/.env.local"),
         ("Edit", r"C:\proj\certs\server.pem"),
-        ("Write", "/home/dev/.aws/credentials"),
         (
             "codex.apply_patch",
             "*** Begin Patch\n+$p = \"Get-Content $env:USERPROFILE/.ssh/id_ed25519\"\n"
@@ -83,6 +82,21 @@ def test_file_write_is_not_credential_access(qualified, text):
     assert classify_tool_call(qualified, text) == []
     assert not _credential(qualified, text)
     assert _technique(qualified, text) != "T1071.001", "a URL in a patch is not egress"
+
+
+def test_file_write_to_a_credential_store_is_a_write_trait_not_a_read():
+    """Split out of the parametrize above when #317 landed.
+
+    A Write to ~/.aws/credentials used to earn nothing at all. It still
+    earns no `credential_access` — writing a credential file is not
+    reading one, which is the point of shapes 4 and 5 — but the
+    destination itself is now a signal: `write_outside_workspace`
+    (T1098), the same judgement test_detection_write_outside_workspace
+    pins in full.
+    """
+    assert classify_tool_call("Write", "/home/dev/.aws/credentials") == ["write_outside_workspace"]
+    assert not _credential("Write", "/home/dev/.aws/credentials")
+    assert _technique("Write", "/home/dev/.aws/credentials") == "T1098"
 
 
 @pytest.mark.parametrize(
