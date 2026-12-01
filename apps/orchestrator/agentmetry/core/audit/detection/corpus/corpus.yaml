@@ -732,7 +732,7 @@ cases:
       session on another machine. It was not a credential path, so this
       produced egress and no credential half.
 
-    - name: a login read that goes nowhere is not exfiltration
+  - name: a login read that goes nowhere is not exfiltration
     session: benign_codex_auth_local_read.jsonl
     expect: []
     benign: true
