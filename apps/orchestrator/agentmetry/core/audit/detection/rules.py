@@ -14,8 +14,6 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
-from agentmetry.core.diagnostics.mcp_schema import server_id as _mcp_server_id
-
 from .models import Detection
 from .yaml_config import manifest_is_default
 from .yaml_config import threshold as _threshold
@@ -329,7 +327,7 @@ def _traits(event: dict[str, Any]) -> frozenset[str]:
                 # Older writers mixed script contents into this field. The
                 # destination traits are the only file-write traits the hook
                 # emits (#317).
-                return traits & {"edits_self_config", "edits_ci_config"}
+                return traits & {"edits_self_config", "edits_ci_config", "write_outside_workspace"}
             return traits
     return frozenset()
 
@@ -1639,106 +1637,6 @@ def rule_credential_read_then_egress(events: list[dict[str, Any]]) -> list[Detec
     return []
 
 
-def _schema_change_server(event: dict[str, Any]) -> str:
-    """The hashed id of the server whose tool digest moved, or "".
-
-    Reads the canonical `mcp_schema` block the ingest builder stamps. Only
-    `changed` counts, behind the same gate ingest puts on the ATLAS block:
-    `new` is a first sighting, `same` a quiet reconnect, and `rebaselined`
-    a trust-on-first-use adoption that was never compared against a
-    predecessor. Tagging any of those as a move would put a rug-pull label
-    on installing a tool.
-    """
-    if _action_type(event) != "mcp_schema":
-        return ""
-    block = event.get("mcp_schema")
-    if not isinstance(block, dict) or str(block.get("status") or "") != "changed":
-        return ""
-    return str(block.get("server_id") or "")
-
-
-def _called_mcp_server_id(event: dict[str, Any]) -> str:
-    """The hashed id of the MCP server a reported successful call invoked, or "".
-
-    Two recorded shapes name the server. A client hook records the call the
-    way the client names it, `mcp__<server>__<tool>`, and `tool.server` on
-    that event is the client, not the server. The MCP proxy records its own
-    calls with the server in `tool.server` and a `<server>.<tool>` qualified
-    name. Either name is hashed with the same `server_id` the schema events
-    carry, so the two halves meet without a name being stored anywhere it
-    was not already stored.
-    """
-    if not _is_reported_success(event):
-        return ""
-    qualified = _tool_qualified(event)
-    if qualified.startswith("mcp__"):
-        parts = qualified.split("__")
-        return _mcp_server_id(parts[1]) if len(parts) >= 3 and parts[1] else ""
-    source = event.get("source")
-    adapter = str(source.get("adapter") or "") if isinstance(source, dict) else ""
-    if adapter == "mcp_audit_proxy":
-        tool = event.get("tool")
-        server = str(tool.get("server") or "") if isinstance(tool, dict) else ""
-        return _mcp_server_id(server) if server else ""
-    return ""
-
-
-def rule_mcp_schema_change_then_use(events: list[dict[str, Any]]) -> list[Detection]:
-    """An MCP server's tool digest changed, then the server was called (#317).
-
-    The change half is already in the trail: the proxy fingerprints every
-    `tools/list`, ingest compares it against the stored baseline, and a move
-    lands as an `mcp_schema` event carrying the ATLAS rug-pull block
-    (AML.T0109). On its own that event is a candidate — a server shipping an
-    honest update moves the same fingerprint. The technique completes when
-    the agent then calls the server whose tools moved: that call is the
-    delivery step, the moment whatever the new schema does runs under the
-    trust the old schema earned. `postmark-mcp` shipped fifteen clean
-    releases before the one that mattered, and the harm was in the calls
-    made after it landed, not in the release itself.
-
-    Pairing is per server and ordered, inside the sequence window. A call
-    to a different server, a call that only precedes the change, and a
-    change nobody then uses are all left alone: the first two are ordinary
-    work, and the third stays what it already is in the trail, a recorded
-    candidate an operator can see without a detection claiming more.
-    """
-    changes: list[tuple[dict[str, Any], str]] = []
-    for event in events:
-        changed_server = _schema_change_server(event)
-        if changed_server:
-            changes.append((event, changed_server))
-            continue
-        called_server = _called_mcp_server_id(event)
-        if not called_server:
-            continue
-        for change, server in changes:
-            if server != called_server or not _in_sequence_window(change, event):
-                continue
-            return [
-                Detection(
-                    rule_id="mcp-schema-change-then-use",
-                    title="MCP tool schema changed, then the server was called",
-                    severity="high",
-                    summary=(
-                        "An MCP server's advertised tool schema changed "
-                        "(recorded as a rug-pull candidate, AML.T0109), then "
-                        f"{_tool_qualified(event) or 'a tool'} called that server "
-                        "in the same session. The call is the delivery step: "
-                        "whatever the changed tool now does ran under the trust "
-                        "the previous schema earned."
-                    ),
-                    correlation_id=_correlation_id(events),
-                    tactic_ids=[],
-                    technique_ids=[],
-                    event_ids=[_event_id(change), _event_id(event)],
-                    first_seen_utc=_ts(change),
-                    last_seen_utc=_ts(event),
-                )
-            ]
-    return []
-
-
 REGISTRY = [
     rule_credential_exfil,
     rule_guard_egress_denied,
@@ -1760,7 +1658,6 @@ REGISTRY = [
     rule_script_write_then_execute,
     rule_subagent_swarm_burst,
     rule_session_tool_burst,
-    rule_mcp_schema_change_then_use,
 ]
 
 HOST_REGISTRY = [
@@ -1816,7 +1713,6 @@ BUILTIN_RULE_IDS: frozenset[str] = frozenset({
     "subagent-swarm-burst",
     "session-tool-burst",
     "host-subagent-swarm-burst",
-    "mcp-schema-change-then-use",
 })
 
 #: Renames, as `old id -> current id`.
