@@ -161,7 +161,10 @@ def main() -> int:
     print("  Ctrl-C to stop.\n")
 
     proc = subprocess.Popen(
-        [sys.executable, "-m", "uvicorn", "agentmetry.api.main:app", "--port", _PORT, "--log-level", "warning"],
+        # Loopback only, always: the demo runs with auth disabled by design, so
+        # it must never be reachable off-host.
+        [sys.executable, "-m", "uvicorn", "agentmetry.api.main:app",
+         "--host", "127.0.0.1", "--port", _PORT, "--log-level", "warning"],
         cwd=_ORCH, env=env,
     )
     stop = threading.Event()

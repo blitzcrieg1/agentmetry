@@ -86,6 +86,25 @@ REDACT_KEYS = frozenset({
     "anthropic_api_key", "openai_api_key",
 })
 
+#: Substrings that mark a key as sensitive even when it is a longer compound
+#: name (aws_secret_access_key, clientSecret, X-Private-Key...). Matched
+#: against the lowercased key with separators removed.
+_SENSITIVE_MARKERS = (
+    "password", "passwd", "secret", "token", "apikey", "api_key",
+    "authorization", "credential", "privatekey", "private_key",
+    "accesskey", "access_key", "sessionkey", "session_key",
+    "clientsecret", "client_secret",
+)
+
+
+def is_sensitive_key(key: object) -> bool:
+    """True when an argument key should never be stored, at any depth."""
+    text = str(key).lower()
+    if text in REDACT_KEYS:
+        return True
+    squashed = text.replace("_", "").replace("-", "").replace(" ", "")
+    return any(marker.replace("_", "") in squashed for marker in _SENSITIVE_MARKERS)
+
 #: Mirrors the hook's SCRUB_MAX_DEPTH.
 SCRUB_MAX_DEPTH = 32
 
@@ -102,7 +121,7 @@ def scrub_arg_values(args: object, _depth: int = 0) -> object:
         return "<redacted-depth>"
     if isinstance(args, dict):
         return {
-            k: "<redacted>" if str(k).lower() in REDACT_KEYS else scrub_arg_values(v, _depth + 1)
+            k: "<redacted>" if is_sensitive_key(k) else scrub_arg_values(v, _depth + 1)
             for k, v in args.items()
         }
     if isinstance(args, (list, tuple)):
