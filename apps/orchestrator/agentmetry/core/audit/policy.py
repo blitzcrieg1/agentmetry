@@ -26,6 +26,7 @@ a hardcoded starting point, not something to impose on every operator.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -41,11 +42,12 @@ def _norm(name: str) -> str:
     """Fold a tool name the same way core.audit.mitre does.
 
     Exact string matching on `tool.qualified` was trivially evadable: a rule for
-    "shell.rm" missed "shell.RM" and "shell_rm". Normalizing at least closes the
-    spelling gap. It does NOT close the real gap (see module docstring): a shell
-    tool running `rm -rf` under any name is still not caught here.
+    "shell.rm" missed "shell.RM", "shell_rm" and "shell. rm". Normalizing folds
+    case, separators, dots and whitespace. It does NOT close the real gap (see
+    module docstring): a shell tool running `rm -rf` under any name is still not
+    caught here.
     """
-    return name.lower().replace("_", "").replace("-", "")
+    return re.sub(r"[\s_\-.]+", "", name.lower())
 
 
 # Tools that should not run unattended. Deliberately tiny: this is a default,
