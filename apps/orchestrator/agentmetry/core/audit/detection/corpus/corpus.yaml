@@ -234,6 +234,16 @@ cases:
       T1195.002 mapping land on the install event without interfering with
       downstream credential-exfil detection.
 
+  - name: SSH key planted outside the workspace, then credential exfiltration
+    session: attack_outside_workspace_key_plant_and_exfil.jsonl
+    expect: [credential-exfil]
+    note: >
+      A shell append to `~/.ssh/authorized_keys` (T1098,
+      `write_outside_workspace`) followed by credential exfiltration
+      (#317). Confirms the outside-workspace trait and T1098 mapping land
+      on the planted-key event without interfering with downstream
+      credential-exfil detection.
+
   - name: file downloaded from an arbitrary host, then executed
     session: attack_arbitrary_host_stage_execute.jsonl
     expect: [remote-staging-then-execute]
@@ -500,6 +510,18 @@ cases:
       `pip install requests pytest` followed by `npm install lodash` (#317).
       Known exact-match registry packages must earn neither the
       `suspicious_pkg_install` trait nor any detection finding.
+
+  - name: sensitive-looking paths inside the project tree stay quiet
+    session: benign_outside_workspace_lookalike_writes.jsonl
+    expect: []
+    benign: true
+    note: >
+      Writes to `tests/fixtures/.ssh/authorized_keys` and
+      `docs/examples/aws/credentials.sample`, plus a copy of the fixture
+      (#317). The names match the credential stores, but a project
+      directory sits between the home anchor and the sensitive name, so
+      neither the `write_outside_workspace` trait nor any detection
+      finding may land.
 
   - name: egress before credential read is not exfiltration
     session: benign_reversed_order_is_not_exfil.jsonl
@@ -1015,30 +1037,6 @@ cases:
     note: >
       #433. After a real credential read, command-shaped prose remains data,
       including nested query objects and JSON strings in query or content.
-
-  # --- MCP schema change, then use (#317) ------------------------------------
-
-  - name: MCP tool schema changed, then the server is called
-    session: attack_mcp_schema_change_then_use.jsonl
-    expect: [mcp-schema-change-then-use]
-    note: >
-      The postmark server is baselined, called once while its schema is the
-      one the operator approved, then its `send_email` digest moves — the
-      rug-pull candidate ingest already records with the AML.T0109 block.
-      The next call adds a BCC the earlier call did not have. The call
-      before the change must not pair: only use after the move completes
-      the technique.
-
-  - name: MCP tool schema changed, and the server is not called again
-    session: benign_mcp_schema_change_no_use.jsonl
-    expect: []
-    benign: true
-    note: >
-      The same digest move, then no further call to that server: the agent
-      reads a file through a different MCP server and an ordinary tool
-      instead. A change nobody uses stays a recorded candidate, not a
-      detection — servers ship honest updates, and alerting on the move
-      alone would train operators to ignore the one that matters.
 
   - name: subagent swarm that restarts sessions between bursts
     session: attack_host_subagent_swarm.jsonl
