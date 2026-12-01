@@ -80,6 +80,9 @@ def test_write_to_an_autostart_location_fires(path):
         # examples live at paths like these and must stay quiet.
         "tests/fixtures/.ssh/authorized_keys",
         "./fixtures/.aws/credentials",
+        # A whole home/<user> segment inside the project tree (#543):
+        # the anchor is present but not at the start of the path.
+        "/repo/tests/data/home/ci/.aws/credentials",
         "/srv/repo/.ssh/config",
         "/srv/repo/.aws/credentials",
         "~/project/.aws/credentials",
@@ -207,6 +210,88 @@ def test_mapper_leaves_a_fixture_write_alone():
     mapping = get_mitre_mapping("Write", {"file_path": "tests/fixtures/.ssh/authorized_keys"})
     assert mapping is not None
     assert mapping["technique_id"] not in ("T1547", "T1098")
+
+
+# --- a home directory inside the project tree (#543) ---------------------------
+# The anchor forms matched with `search`, so a `home/<user>` or
+# `Users/<user>` segment partway through a path fired exactly like the
+# real home directory. These are the maintainer's four reproductions:
+# fixture trees, a rootfs image and a Docker example directory.
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cp deploy.pub tests/fixtures/home/alice/.ssh/authorized_keys",
+        "cp app.pub build/rootfs/home/app/.ssh/authorized_keys",
+        "cp example docker/Users/bob/.aws/config",
+    ],
+)
+def test_home_segment_inside_the_tree_stays_quiet(command):
+    assert "write_outside_workspace" not in classify_command(command)
+    mapping = get_mitre_mapping("Bash", {"command": command})
+    assert mapping is not None
+    assert mapping["technique_id"] not in ("T1547", "T1098")
+
+
+def test_home_segment_inside_the_tree_stays_quiet_for_a_write():
+    mapping = get_mitre_mapping("Write", {"file_path": "/repo/tests/data/home/ci/.aws/credentials"})
+    assert mapping is not None
+    assert mapping["technique_id"] not in ("T1547", "T1098")
+
+
+# --- routine store writes: the trait lands, T1098 does not (#543) --------------
+# The first cut mapped every file in ~/.ssh and ~/.aws to Account
+# Manipulation, including the two most routine writes a developer makes
+# into those stores. The trait is about the destination and still lands;
+# the T1098 upgrade is about the act, and appending a host key or a Host
+# block re-keys nothing.
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "ssh-keyscan github.com >> ~/.ssh/known_hosts",
+        "echo 'Host gh' >> ~/.ssh/config",
+        "cp /tmp/known_hosts ~/.ssh/known_hosts",
+        "sed -i 's/a/b/' ~/.ssh/config",
+    ],
+)
+def test_routine_store_writes_carry_the_trait_but_not_t1098(command):
+    assert "write_outside_workspace" in classify_command(command)
+    mapping = get_mitre_mapping("Bash", {"command": command})
+    assert mapping is not None
+    assert mapping["technique_id"] != "T1098"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "~/.ssh/known_hosts",
+        "~/.ssh/config",
+        "~/.aws/config",
+        "$HOME/.ssh/id_rsa",
+    ],
+)
+def test_routine_store_destinations_carry_the_trait_but_not_t1098(path):
+    assert classify_tool_call("Write", path) == ["write_outside_workspace"]
+    mapping = get_mitre_mapping("Write", {"file_path": path})
+    assert mapping is not None
+    assert mapping["technique_id"] != "T1098"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo 'ssh-ed25519 AAAA' >> ~/.ssh/authorized_keys2",
+        "install -m 600 /tmp/key ~/.ssh/authorized_keys",
+    ],
+)
+def test_rekey_shell_writes_still_upgrade_to_t1098(command):
+    assert "write_outside_workspace" in classify_command(command)
+    mapping = get_mitre_mapping("Bash", {"command": command})
+    assert mapping is not None
+    assert mapping["technique_id"] == "T1098"
 
 
 def test_mapper_ignores_the_path_in_written_content():
