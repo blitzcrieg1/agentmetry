@@ -1038,6 +1038,30 @@ cases:
       #433. After a real credential read, command-shaped prose remains data,
       including nested query objects and JSON strings in query or content.
 
+  # --- MCP schema change, then use (#317) ------------------------------------
+
+  - name: MCP tool schema changed, then the server is called
+    session: attack_mcp_schema_change_then_use.jsonl
+    expect: [mcp-schema-change-then-use]
+    note: >
+      The postmark server is baselined, called once while its schema is the
+      one the operator approved, then its `send_email` digest moves — the
+      rug-pull candidate ingest already records with the AML.T0109 block.
+      The next call adds a BCC the earlier call did not have. The call
+      before the change must not pair: only use after the move completes
+      the technique.
+
+  - name: MCP tool schema changed, and the server is not called again
+    session: benign_mcp_schema_change_no_use.jsonl
+    expect: []
+    benign: true
+    note: >
+      The same digest move, then no further call to that server: the agent
+      reads a file through a different MCP server and an ordinary tool
+      instead. A change nobody uses stays a recorded candidate, not a
+      detection — servers ship honest updates, and alerting on the move
+      alone would train operators to ignore the one that matters.
+
   - name: subagent swarm that restarts sessions between bursts
     session: attack_host_subagent_swarm.jsonl
     expect: [host-subagent-swarm-burst]
