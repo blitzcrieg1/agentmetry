@@ -795,19 +795,53 @@ def shell_writes_ci_config(command: str, written: str) -> bool:
 # ~/Downloads, ~/.config/<anything else>), which are a #37 question, not
 # this trait's. Generic outside-the-current-workspace detection stays a
 # separate, later slice.
+#
+# No rule consumes this trait yet: it is an observation, carried on the
+# event and mapped in mitre.py, and nothing raises a finding from it. The
+# corpus attack case for this slice fires `credential-exfil` on the
+# exfiltration event that follows the planted key — that firing is the
+# exfil rule's, not this trait's detection (#543 review).
+# The anchor has to sit at the start of the path, or right after one of the
+# characters that can legitimately precede a path operand in a string these
+# patterns still see whole (a quote, a space, `=` or `>`). The first cut
+# matched the anchor with `search` alone, so the /home/<user> and
+# /Users/<user> forms also matched partway through a path: a fixture tree
+# that *contains* a home directory (`tests/fixtures/home/alice/.ssh/
+# authorized_keys`, a rootfs image under `build/rootfs/home/app/`, a Docker
+# example under `docker/Users/bob/`) fired exactly like the real home
+# directory (#543 review). A `/` before the anchor — the segment boundary
+# of the directory that contains the lookalike — is not in the prefix set,
+# which is what keeps those quiet.
+_ANCHOR_START = r"(?:^|[\"'\s=>])"
 _HOME_ANCHOR = (
     r"(?:~|\$HOME|\$\{HOME\}|\$env:USERPROFILE|%USERPROFILE%"
     r"|/home/[^/\\]+|/Users/[^/\\]+|[A-Za-z]:[/\\]Users[/\\][^/\\]+)"
 )
 _CREDENTIAL_STORE_PATH = re.compile(
-    _HOME_ANCHOR + r"[/\\](?:\.ssh|\.aws)(?:[/\\]|\Z)",
+    _ANCHOR_START + _HOME_ANCHOR + r"[/\\](?:\.ssh|\.aws)(?:[/\\]|\Z)",
     re.IGNORECASE,
 )
 _AUTOSTART_PATH = re.compile(
-    _HOME_ANCHOR + r"[/\\](?:\.config[/\\]autostart|Library[/\\]LaunchAgents)(?:[/\\]|\Z)|"
+    _ANCHOR_START
+    + _HOME_ANCHOR
+    + r"[/\\](?:\.config[/\\]autostart|Library[/\\]LaunchAgents)(?:[/\\]|\Z)|"
+    + _ANCHOR_START
     + _HOME_ANCHOR
     + r"[/\\]AppData[/\\]Roaming[/\\]Microsoft[/\\]Windows[/\\]Start Menu[/\\]Programs[/\\]Startup(?:[/\\]|\Z)|"
+    + _ANCHOR_START
     + r"%APPDATA%[/\\]Microsoft[/\\]Windows[/\\]Start Menu[/\\]Programs[/\\]Startup(?:[/\\]|\Z)",
+    re.IGNORECASE,
+)
+# The files inside the stores that re-key an account: the authorized-key
+# lists an SSH server trusts, and the AWS credentials file. Writing one of
+# these is the account being re-keyed (T1098, in mitre.py); writing the
+# rest of the store is not — `ssh-keyscan github.com >> ~/.ssh/known_hosts`
+# and appending a Host block to ~/.ssh/config are everyday CI and developer
+# setup, and the first cut mapped them to Account Manipulation too
+# (#543 review). The trait still fires on those writes: the destination is
+# the credential store either way. Only the T1098 upgrade narrows.
+_REKEY_PATH = re.compile(
+    _ANCHOR_START + _HOME_ANCHOR + r"[/\\](?:\.ssh[/\\]authorized_keys2?|\.aws[/\\]credentials)\Z",
     re.IGNORECASE,
 )
 _OUTSIDE_WORKSPACE_HINT = re.compile(
@@ -856,6 +890,24 @@ def write_targets_autostart(qualified: str, evidence: object) -> bool:
 def shell_writes_autostart(command: str, written: str) -> bool:
     """The autostart half of shell_writes_outside_workspace, for the MITRE split."""
     return _shell_writes_path(command, written, _OUTSIDE_WORKSPACE_HINT, _is_autostart_path)
+
+
+def _is_rekey_path(path: str) -> bool:
+    return bool(_REKEY_PATH.search(path.strip().strip("'\"")))
+
+
+def _patch_writes_rekey(patch: str) -> bool:
+    return _patch_writes_path(patch, _is_rekey_path)
+
+
+def write_targets_rekey(qualified: str, evidence: object) -> bool:
+    """The re-key files inside the credential stores, for the T1098 upgrade."""
+    return _write_targets_path(qualified, evidence, _is_rekey_path, _patch_writes_rekey)
+
+
+def shell_writes_rekey(command: str, written: str) -> bool:
+    """The re-key half of shell_writes_outside_workspace, for the T1098 upgrade."""
+    return _shell_writes_path(command, written, _OUTSIDE_WORKSPACE_HINT, _is_rekey_path)
 
 
 # `.env` needs its own rule because it is four characters long and reads like
