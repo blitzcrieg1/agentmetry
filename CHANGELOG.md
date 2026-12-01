@@ -9,6 +9,32 @@ separately (currently `1.3.0`) and changes additively.
 
 ## [Unreleased]
 
+### Added
+
+- **Writes outside the workspace are labelled.** A write that targets a
+  credential store under the user's home (`~/.ssh`, `~/.aws`) or an
+  autostart location (`.config/autostart`, `Library/LaunchAgents`, the
+  Windows Startup folder) carries the `write_outside_workspace`
+  observation. Autostart writes map to ATT&CK T1547 (Boot or Logon
+  Autostart Execution); a credential-store write maps to T1098 (Account
+  Manipulation) only when the file it lands on re-keys the account
+  (`authorized_keys`, `authorized_keys2`, `~/.aws/credentials`) — routine
+  writes such as `ssh-keyscan` output appended to `known_hosts` or a Host
+  block in `~/.ssh/config` carry the label but keep the generic mapping,
+  and a home directory inside a project tree (a fixture under
+  `tests/fixtures/home/<user>/`) earns neither. The label is an
+  observation only: no rule fires from it yet, so the corpus attack case
+  that pairs a planted key with exfiltration fires the existing
+  `credential-exfil` rule on the exfiltration event, not a detection of
+  this label. Community contribution by @rumangsanya (#543), the last
+  slice of #317.
+
+- **Three corpus cases cover the new label.** An attack case pairs a
+  planted `authorized_keys` write with credential exfiltration; two
+  benign cases cover home directories inside a project tree and routine
+  SSH store writes. The bundled benchmark grows to 130 cases with 67
+  expected findings, still zero misses and zero false positives.
+
 ## [0.22.0] - 2026-11-30
 
 ### Added
