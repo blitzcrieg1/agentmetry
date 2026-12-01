@@ -81,6 +81,9 @@ class IngestLimiter:
                 self._refill(src, self._source_rate, self._source_burst, now)
             ses = None
             if self._session_rate and session:
+                # The session id is client text: cap its length before it
+                # becomes an in-memory dict key.
+                session = session[:128]
                 ses = self._sessions.get(session)
                 if ses is None:
                     ses = _Bucket(self._session_burst, now)

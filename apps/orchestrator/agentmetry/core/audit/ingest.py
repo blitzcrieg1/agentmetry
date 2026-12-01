@@ -28,6 +28,9 @@ _sink = None
 # short-lived within a session so this is acceptable for a local recorder.
 _pending_approvals: dict[str, list[dict[str, str]]] = {}
 _MAX_PENDING_PER_CORR = 64
+# The correlation id is client-supplied, so the number of buckets is too:
+# without a cap, one event per invented id grows this dict without bound.
+_MAX_PENDING_CORR = 4096
 
 
 def reset_ingest_sink_cache() -> None:
@@ -106,7 +109,13 @@ def infer_approval_payloads(canonical: dict[str, Any]) -> list[dict[str, Any]]:
         if "hook:Notification" in str(action.get("reason") or "").split(";"):
             return []
         qualified, server, input_hash = _tool_ident(canonical)
-        bucket = _pending_approvals.setdefault(corr, [])
+        bucket = _pending_approvals.get(corr)
+        if bucket is None:
+            if len(_pending_approvals) >= _MAX_PENDING_CORR:
+                # Evict the oldest correlation bucket: client-chosen ids must
+                # not be able to grow memory without bound.
+                _pending_approvals.pop(next(iter(_pending_approvals)))
+            bucket = _pending_approvals.setdefault(corr, [])
         if len(bucket) < _MAX_PENDING_PER_CORR:
             bucket.append({"tool": qualified, "server": server, "input_hash": input_hash})
         return []

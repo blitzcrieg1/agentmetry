@@ -188,12 +188,15 @@ def build_external_canonical(payload: dict[str, Any]) -> dict[str, Any]:
     # A hook that hashed client-side says how; a digest computed here uses the
     # orchestrator's key. Either way the label below records which it was.
     hash_kind = "hmac" if str(tool_block.get("input_hash_alg") or "") == "hmac-sha256" else "hash"
-    if tool_block.get("input_hash"):
-        input_hash = str(tool_block.get("input_hash"))
+    client_hash = str(tool_block.get("input_hash") or payload.get("input_hash") or "")
+    if re.fullmatch(r"[0-9a-fA-F]{64}", client_hash):
+        input_hash = client_hash.lower()
     elif isinstance(args, dict):
+        # A fingerprint that is not a 64-hex digest is not a fingerprint:
+        # recompute locally instead of storing client text verbatim.
         input_hash, hash_kind = arguments_fingerprint(args)
     else:
-        input_hash = str(payload.get("input_hash") or "")
+        input_hash = ""
 
     skill_id = str(payload.get("skill_id") or payload.get("skill") or "")
 

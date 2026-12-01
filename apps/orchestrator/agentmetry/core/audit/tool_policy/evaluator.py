@@ -74,6 +74,36 @@ def _nested_arg_containers(hook_data: dict[str, Any]) -> tuple[list[dict[str, An
     return containers, raw
 
 
+def _deep_command_values(node: Any, depth: int = 0, budget: list[int] | None = None) -> list[str]:
+    """Bounded recursive scan for command-shaped strings at any nesting depth.
+
+    An agent controls the hook JSON, and hiding `command` three levels down
+    used to yield an empty extraction, which made every command_pattern deny
+    rule miss. Depth and node budget keep a hostile payload from turning this
+    into a traversal cost.
+    """
+    if budget is None:
+        budget = [2000]
+    found: list[str] = []
+    if depth > 4 or budget[0] <= 0:
+        return found
+    if isinstance(node, dict):
+        for key, val in node.items():
+            budget[0] -= 1
+            if budget[0] <= 0:
+                break
+            if key in (*_COMMAND_KEYS, "value") and val is not None and str(val).strip():
+                found.append(str(val))
+            found.extend(_deep_command_values(val, depth + 1, budget))
+    elif isinstance(node, (list, tuple)):
+        for item in node:
+            budget[0] -= 1
+            if budget[0] <= 0:
+                break
+            found.extend(_deep_command_values(item, depth + 1, budget))
+    return found
+
+
 def _extract_command(hook_data: dict[str, Any] | str, qualified: str = "") -> str:
     if isinstance(hook_data, str):
         return hook_data
@@ -91,6 +121,11 @@ def _extract_command(hook_data: dict[str, Any] | str, qualified: str = "") -> st
             val = container.get(key)
             if val is not None and str(val).strip():
                 return str(val)
+    # Any deeper nesting ({"tool_input": {"args": {"command": ...}}}) — the
+    # shape an agent chooses when it wants the rule not to see the command.
+    for val in _deep_command_values(hook_data):
+        if val.strip():
+            return val
     if raw:
         return raw
 
@@ -135,6 +170,8 @@ def _rule_matches(rule: ToolPolicyRule, qualified: str, server: str, command: st
         return False
     if rule.shell_write_pattern:
         try:
+            # No literal write target means a read or a mention, which this
+            # rule does not cover — only a matched write target counts.
             if not any(re.search(rule.shell_write_pattern, target)
                        for target in literal_write_targets(command)):
                 return False
@@ -143,7 +180,9 @@ def _rule_matches(rule: ToolPolicyRule, qualified: str, server: str, command: st
             return False
     if rule.command_pattern:
         if not command:
-            return False
+            # Fail closed for deny rules (see above); an allow rule still
+            # requires its pattern to match, so a typo'd allow cannot pass.
+            return rule.action == "deny"
         try:
             if not re.search(rule.command_pattern, command):
                 return False
