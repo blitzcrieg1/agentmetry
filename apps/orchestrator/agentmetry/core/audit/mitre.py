@@ -123,12 +123,18 @@ _CI_CONFIG = _m("TA0005", "Defense Evasion", "T1562", "Impair Defenses")
 # being planted: T1547 is the parent on purpose, because the trait fires on
 # the folder, not on one mechanism inside it (a Linux .desktop file, a
 # macOS LaunchAgent plist and a Windows Startup shortcut are three
-# sub-techniques). A write into ~/.ssh or ~/.aws is the account being
-# re-keyed — an added authorized key or an added cloud credential — which
-# is account manipulation, T1098, again the parent: the trait fires on any
-# file in those stores, not only on authorized_keys (T1098.004) or
-# credentials (T1098.001), so it does not claim a sub-technique it did not
-# observe. Reading those files stays T1552 above; this is the write.
+# sub-techniques). A write into ~/.ssh or ~/.aws earns T1098 only when the
+# file it lands on re-keys the account — `authorized_keys`,
+# `authorized_keys2`, `~/.aws/credentials` — because that is the account
+# manipulation: an added authorized key or an added cloud credential. The
+# first cut upgraded every file in those stores, which mapped routine
+# setup to Account Manipulation: `ssh-keyscan github.com >>
+# ~/.ssh/known_hosts` and a Host block appended to ~/.ssh/config are
+# everyday CI and developer work (#543 review). Those writes still carry
+# the trait; they keep the generic mapping instead. T1098 stays the
+# parent, not T1098.004/T1098.001: the upgrade names the act, not the one
+# file a sub-technique names. Reading those files stays T1552 above; this
+# is the write.
 _AUTOSTART_WRITE = _m("TA0003", "Persistence", "T1547", "Boot or Logon Autostart Execution")
 _CREDENTIAL_STORE_WRITE = _m("TA0003", "Persistence", "T1098", "Account Manipulation")
 _ARCHIVE = _m("TA0009", "Collection", "T1560.001", "Archive via Utility")
@@ -190,11 +196,13 @@ from agentmetry.core.audit.detection.traits import (  # noqa: E402
     shell_writes_autostart,
     shell_writes_ci_config,
     shell_writes_outside_workspace,
+    shell_writes_rekey,
     shell_writes_self_config,
     tool_kind,
     write_targets_autostart,
     write_targets_ci_config,
     write_targets_outside_workspace,
+    write_targets_rekey,
     write_targets_self_config,
 )
 
@@ -321,11 +329,15 @@ def get_mitre_mapping(
         # The third destination write that earns an upgrade (#317): a file
         # planted where the machine or the account reads it, not where the
         # project does. Autostart destinations are persistence (T1547);
-        # the credential stores are the account being re-keyed (T1098).
-        # Same judgement as the `write_outside_workspace` trait (#40).
+        # a credential-store destination earns T1098 only when the file
+        # re-keys the account. Same judgement as the
+        # `write_outside_workspace` trait (#40).
         if write_targets_autostart(tool_qualified, evidence):
             return _AUTOSTART_WRITE
-        return _CREDENTIAL_STORE_WRITE
+        if write_targets_rekey(tool_qualified, evidence):
+            return _CREDENTIAL_STORE_WRITE
+        # A store write that re-keys nothing (known_hosts, config) falls
+        # through to the generic write mapping below (#543 review).
     if kind in ("write", "list"):
         text = ""
 
@@ -367,7 +379,8 @@ def get_mitre_mapping(
             ):
                 if shell_writes_autostart(shell, shell_words):
                     return _AUTOSTART_WRITE
-                return _CREDENTIAL_STORE_WRITE
+                if shell_writes_rekey(shell, shell_words):
+                    return _CREDENTIAL_STORE_WRITE
             literal = mask_literals(shell, include_double=False).lower()
             written = shell_words.lower()
             # A python/node heredoc is masked above (it is not shell). Its body
@@ -404,7 +417,8 @@ def get_mitre_mapping(
                 ):
                     if shell_writes_autostart(payload, payload_words):
                         return _AUTOSTART_WRITE
-                    return _CREDENTIAL_STORE_WRITE
+                    if shell_writes_rekey(payload, payload_words):
+                        return _CREDENTIAL_STORE_WRITE
                 literal += "\n" + mask_literals(payload, include_double=False).lower()
                 written += "\n" + payload_words.lower()
                 text += "\n" + payload.lower()
