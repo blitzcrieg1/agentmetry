@@ -62,15 +62,16 @@ value output this skill produces: a corpus case nobody invented.
 
 ## The rule that matters
 
-**Do not edit `rules.py`, `traits.py`, `engine.py` or `mitre.py`.** They are
-frozen until 2026-09-05 because they are hashed into the ruleset fingerprint,
-and changing one restarts a four-week beta gate currently at 2 of 4.
+**Do not edit `rules.py`, `traits.py`, `engine.py` or `mitre.py` from this
+skill.** They are hashed into the ruleset fingerprint, and changing one restarts
+the four-week dogfood gate. Whether a freeze is in force, and where the gate
+stands, is in `CLAUDE.md` and in what `agentmetry dogfood` prints.
 
 Fixing a false positive the day you find it feels obviously right and is exactly
 how the last clock got reset: three detection improvements landed in week one,
 each an improvement, and collectively they made the week meaningless.
 
-File it. Land the batch on 2026-09-05, #55 first, so the fingerprint moves once.
+File it, so rule changes can land together and the fingerprint moves once.
 
 You may disposition a detection as a false positive through the CLI or dashboard
 without touching the freeze. That is triage, not a rule change, and an untriaged
