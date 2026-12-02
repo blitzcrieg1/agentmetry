@@ -153,9 +153,9 @@ These are the numbers from commands, not from a slide.
 
 ```
   cases            135 (67 attack, 68 benign)
-    rules covered    22
-      expected firings 70
-        detected         70
+  rules covered    22
+  expected firings 70
+  detected         70
   missed           0
   false positives  0
 ```
