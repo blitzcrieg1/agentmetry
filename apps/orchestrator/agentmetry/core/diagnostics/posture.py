@@ -16,10 +16,11 @@ Every check names a setting from the vendor's own reference, checked 2026-10-13:
 
 * Claude Code: `permissions.defaultMode`, `permissions.allow`,
   `enableAllProjectMcpServers`, `disableAllHooks`,
-  `skipDangerousModePermissionPrompt`, and the managed
-  `permissions.disableBypassPermissionsMode`
+  `skipDangerousModePermissionPrompt`, the managed
+  `permissions.disableBypassPermissionsMode`, and `env.ANTHROPIC_BASE_URL`
   (code.claude.com/docs/en/settings-reference).
-* Codex: `approval_policy`, `sandbox_mode`, `features.hooks`, in
+* Codex: `approval_policy`, `sandbox_mode`, `features.hooks`,
+  `openai_base_url` and `model_providers.<name>.base_url`, in
   `config.toml` and `<name>.config.toml` profile files
   (learn.chatgpt.com/docs/config-file/config-reference).
 * VS Code agent mode: `chat.tools.global.autoApprove`,
@@ -40,6 +41,16 @@ agent and an action. It is not evidence of misuse: plenty of developers run
 `bypassPermissions` in a container on purpose. The claim is "this machine is
 configured so that X happens without asking", never "this machine is
 compromised".
+
+The model-endpoint checks (#359) are the same claim pointed at data rather
+than approval: a base URL that sends an agent's sessions to an endpoint other
+than the vendor's own API hands every prompt, file read and tool result to
+whoever operates that endpoint. The ThreatLabz campaign ran exactly this
+shape -- Codex pointed at a third-party endpoint, Claude Code routed through
+a bridge -- on the operator's own machines, where it was a choice; on a
+company laptop it is a data-handling problem before it is an attack. A
+loopback endpoint is not reported: a local model server keeps the data on
+this machine, which is the ordinary configuration this module does not flag.
 """
 
 from __future__ import annotations
@@ -53,6 +64,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from agentmetry.core.paths import named_user_profile, user_profile_dir
 
@@ -162,6 +174,35 @@ def _load(path: Path, posture: Posture, *, kind: str = "json") -> dict[str, Any]
     return data if isinstance(data, dict) else None
 
 
+# --- model endpoints ------------------------------------------------------------
+
+#: The vendor's own API host for each agent. A configured base URL naming any
+#: other host sends the session there instead.
+_VENDOR_HOSTS = {"claude": "api.anthropic.com", "codex": "api.openai.com"}
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _foreign_endpoint(value: Any, agent: str) -> str | None:
+    """Host of a configured model endpoint that is not the vendor's own API.
+
+    Returns the host only, never the URL: a base URL can embed a key or a
+    tenant path, and neither belongs in a finding. Loopback is not foreign --
+    a local model server keeps prompts and file contents on this machine.
+    """
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        host = urlparse(value.strip()).hostname
+    except ValueError:
+        return None
+    if not host:
+        return None
+    host = host.lower()
+    if host == _VENDOR_HOSTS[agent] or host in _LOOPBACK_HOSTS:
+        return None
+    return host
+
+
 # --- Claude Code --------------------------------------------------------------
 
 _SHELL_WILDCARDS = frozenset({"Bash", "Bash(*)", "PowerShell", "PowerShell(*)"})
@@ -243,6 +284,15 @@ def _check_claude(posture: Posture, project: Path | None) -> None:
                 "bypassPermissions starts without its confirmation; Claude Code writes "
                 "this once someone has accepted that prompt",
             ))
+        env = doc.get("env") if isinstance(doc.get("env"), dict) else {}
+        host = _foreign_endpoint(env.get("ANTHROPIC_BASE_URL"), "claude")
+        if host:
+            posture.findings.append(Finding(
+                "claude", scope, "env.ANTHROPIC_BASE_URL", host, HIGH,
+                "sessions talk to this endpoint instead of Anthropic's API, so "
+                "every prompt, file read and tool result goes to whoever "
+                "operates it",
+            ))
 
 
 # --- Codex --------------------------------------------------------------------
@@ -272,6 +322,25 @@ def _check_codex_doc(posture: Posture, scope: str, doc: dict[str, Any]) -> None:
             "codex", scope, "features.hooks", "false", HIGH,
             "hooks are off, so Agentmetry records nothing from Codex here",
         ))
+    host = _foreign_endpoint(doc.get("openai_base_url"), "codex")
+    if host:
+        posture.findings.append(Finding(
+            "codex", scope, "openai_base_url", host, HIGH,
+            "sessions talk to this endpoint instead of OpenAI's API, so every "
+            "prompt, file read and tool result goes to whoever operates it",
+        ))
+    providers = doc.get("model_providers") if isinstance(doc.get("model_providers"), dict) else {}
+    for name, provider in providers.items():
+        if not isinstance(provider, dict):
+            continue
+        host = _foreign_endpoint(provider.get("base_url"), "codex")
+        if host:
+            posture.findings.append(Finding(
+                "codex", scope, f"model_providers.{name}.base_url", host, HIGH,
+                "this provider sends sessions to an endpoint that is not "
+                "OpenAI's API, so prompts, file reads and tool results go to "
+                "whoever operates it",
+            ))
 
 
 def _check_codex(posture: Posture, project: Path | None) -> None:
