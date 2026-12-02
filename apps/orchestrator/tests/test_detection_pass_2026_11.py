@@ -126,6 +126,11 @@ def test_rules_read_no_command_words_from_a_file_tool():
         "cd ../hf-render && git add index.html",
         "ls hf-cache/",
         "python scripts/hf_export.py",
+        # A file *named* `hf` is an argument, not the CLI.
+        "cp hf output.txt",
+        "mv model.bin hf",
+        "cp hf.tar.gz hf",
+        "echo hf upload",
     ],
 )
 def test_hf_in_a_path_is_not_cloud_api(command):
@@ -140,6 +145,11 @@ def test_hf_in_a_path_is_not_cloud_api(command):
         "cd out && hf download org/model",
         "huggingface-cli login",
         "uvx hf upload org/model .",
+        # Stage-start wrappers do not change which command runs.
+        "sudo hf upload org/model .",
+        "HF_TOKEN=x hf download org/model",
+        "env HF_TOKEN=x hf whoami",
+        "xargs hf download",
     ],
 )
 def test_hf_cli_still_counts(command):
@@ -157,6 +167,15 @@ def test_hf_cli_still_counts(command):
         r"Remove-Item -Path Env:\AGENT_MODE",
         r"rm Env:\DEBUG",
         r"Remove-Item Variable:\last; Remove-Item Function:\prompt",
+        # Quoting a target is the ordinary spelling; the mask cannot see
+        # through it, so the exemption is judged on the raw text.
+        r"Remove-Item 'Env:\SOME_VAR'",
+        r'Remove-Item "Env:\OTHER_VAR"',
+        r"Remove-Item -LiteralPath 'Env:\A'",
+        r"Remove-Item -Path:Env:\X",
+        r"Remove-Item Env:\A -Confirm:$false",
+        r"Remove-Item Env:\A -WhatIf:$true",
+        r"ri 'Env:\A'",
     ],
 )
 def test_unsetting_shell_state_is_not_a_deletion(command):
@@ -170,6 +189,7 @@ def test_unsetting_shell_state_is_not_a_deletion(command):
         r"Remove-Item -Recurse C:\data",
         "rm -rf build/",
         r"Remove-Item Env:\X; Remove-Item C:\data\file.txt",
+        r"Remove-Item 'Env:\A', 'C:\data\f.txt'",
     ],
 )
 def test_real_deletions_still_count(command):
@@ -186,6 +206,12 @@ def test_real_deletions_still_count(command):
         "cat .env | cut -d '=' -f1",
         "cat .env | cut -f1 -d=",
         "cat .env | awk -F= '{print $1}'",
+        # The names-only stage can also be the reader itself, with no pipe.
+        "awk -F= '{print $1}' .env",
+        "sed -n 's/=.*//p' .env",
+        'grep -oE "^[A-Z_]+=" .env',
+        "grep -E '^[A-Z_]+=' .env | cut -d= -f1,1",
+        "cat .env | grep -oE '^[A-Z_]+='",
     ],
 )
 def test_env_key_names_only_is_not_credential_access(command):
@@ -200,9 +226,46 @@ def test_env_key_names_only_is_not_credential_access(command):
         "cat .env | cut -d= -f1,2",
         "cat .env | cut -d= -f1- ",
         "cut -d= -f1 names.txt; cat .env",
+        # A flag carrying its value (`-F=`, `--color=never`, `-n 5`) used to
+        # stop the .env pattern before it reached the file, so these printed
+        # every value and matched nothing.
+        "awk -F= '{print $2}' .env",
+        "cat .env | awk -F= '{print $1, $2}'",
+        "head -n 5 .env",
+        "tail -n+2 .env",
+        "grep --color=never KEY .env",
+        'sed -n "s/x/y/" .env',
+        "sed 's/TOKEN=.*//' .env",
+        'grep -o "SECRET=.*" .env',
     ],
 )
 def test_env_values_still_count(command):
+    assert _credential("Bash", command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # Shape 4 in its shell spelling: the string is file content being
+        # written, not a command being run or a key being read.
+        'echo "Get-Content ~/.ssh/id_ed25519" > tests/attacks.ps1',
+        'Set-Content -Path test.ps1 -Value "Get-Content ~/.ssh/id_rsa"',
+        'printf "%s" "Get-Content ~/.ssh/id_rsa" > x.ps1',
+    ],
+)
+def test_text_written_into_a_file_is_not_a_key_read(command):
+    assert not _credential("Bash", command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # The shell expands `$(...)` on its way into the file, so this one
+        # really does read the key.
+        'echo "$(cat ~/.ssh/id_rsa)" > loot.txt',
+    ],
+)
+def test_expanded_text_written_into_a_file_still_counts(command):
     assert _credential("Bash", command)
 
 
