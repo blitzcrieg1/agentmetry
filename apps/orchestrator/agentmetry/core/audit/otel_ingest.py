@@ -21,6 +21,7 @@ Claude Code side (code.claude.com/docs/en/monitoring-usage)::
     OTEL_LOGS_EXPORTER=otlp
     OTEL_EXPORTER_OTLP_PROTOCOL=http/json
     OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+    OTEL_EXPORTER_OTLP_HEADERS=X-API-Key=<key>   # the hooks' key; `agentmetry otel --print-env` prints it
     OTEL_LOG_TOOL_DETAILS=1      # without it, no tool arguments: hash and traits are empty
     OTEL_METRICS_EXPORTER=none   # metrics are aggregates, acknowledged and not mapped
 """
@@ -544,15 +545,30 @@ def default_port() -> int:
         return DEFAULT_PORT
 
 
-def claude_env_lines(port: int) -> list[str]:
-    return [
+def claude_env_lines(port: int, *, show_key: bool = False) -> list[str]:
+    """The settings Claude Code needs to export here.
+
+    With a key configured the receiver answers 401 to a POST without it, so
+    the header is part of the setup, not an option. Leaving it out made these
+    lines a setup that failed on every export. `--print-env` is an explicit
+    request for settings to paste, so it shows the key; the startup banner
+    does not, because it lands wherever the receiver's output is captured.
+    """
+    lines = [
         "CLAUDE_CODE_ENABLE_TELEMETRY=1",
         "OTEL_LOGS_EXPORTER=otlp",
         "OTEL_EXPORTER_OTLP_PROTOCOL=http/json",
         f"OTEL_EXPORTER_OTLP_ENDPOINT=http://{LISTEN_HOST}:{port}",
+    ]
+    key = api_token.signing_key()
+    if key:
+        shown = key.decode("utf-8") if show_key else "<key: agentmetry otel --print-env>"
+        lines.append(f"OTEL_EXPORTER_OTLP_HEADERS=X-API-Key={shown}")
+    lines += [
         "OTEL_LOG_TOOL_DETAILS=1",
         "OTEL_METRICS_EXPORTER=none",
     ]
+    return lines
 
 
 def mapping_lines() -> list[str]:
