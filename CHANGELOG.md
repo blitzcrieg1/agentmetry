@@ -52,21 +52,21 @@ to tell whether two weeks measured the same rules. The lines for 0.14.0 to
 ### Fixed
 
 - **A setup-script `export` of a token no longer opens the cloud-CLI
-sequence.** `export HF_TOKEN=...` followed by `hf upload` fired
-`credential-read-then-cloud-api` at critical, the mirror image of the
-`source .env` shape #431 already excused: setting a variable provisions
-the shell for the provider's own CLI, so a command that only assigns
-variables now earns `credential_env_load` and does not start the
-sequence. A later command that sends the token is still caught in that
-command. The label applies only when the signal is the token itself: an
-assignment naming a credential file (`export F=~/.aws/credentials`)
-keeps its read, and a bare reference (`$NAME`, `${NAME}`) copies a token
-already in the shell, so it keeps its read too -- only a literal value
-provisions. The detection corpus adds two cases: the benign export-then-
-upload shape and an attack case where the copied variable is sent to a
-collector (136 cases, 71 expected findings, zero misses, zero false
-positives); the literal token at the hook boundary remains an
-`hf-token-exposed-in-command` finding, as recorded for the issuer cases.
+    sequence.** `export HF_TOKEN=...` followed by `hf upload` fired
+  `credential-read-then-cloud-api` at critical, the mirror image of the
+  `source .env` shape #431 already excused: setting a variable provisions
+  the shell for the provider's own CLI, so a command that only assigns
+  variables now earns `credential_env_load` and does not start the
+  sequence. A later command that sends the token is still caught in that
+  command. The label applies only when the signal is the token itself: an
+  assignment naming a credential file (`export F=~/.aws/credentials`)
+  keeps its read, and a bare reference (`$NAME`, `${NAME}`) copies a token
+  already in the shell, so it keeps its read too -- only a literal value
+  provisions. The detection corpus adds two cases: the benign export-then-
+  upload shape and an attack case where the copied variable is sent to a
+  collector (136 cases, 71 expected findings, zero misses, zero false
+  positives); the literal token at the hook boundary remains an
+  `hf-token-exposed-in-command` finding, as recorded for the issuer cases.
 
 ### Security
 
@@ -105,29 +105,29 @@ and the input hash.
   redacted arguments, so a call carrying such a key hashes differently
   from 0.22.0 for the same arguments.
 
-  - **Spooled hook events are signed, and unsigned ones are set aside.**
-    Hooks sign each row they write to the hook spool with the same key the
-    recorder checks (`AGENTMETRY_API_KEY`, else the install's ingest
-    token, else its full token), and the recorder replays only rows with a
-    valid signature, so a local user who can write the spool directory
-    cannot add events to the trail through it. A row without a valid
-    signature is moved to `hook-spool.rejected.jsonl` rather than replayed
-    or deleted, and `agentmetry doctor` reports the file. Hooks running a
-    runtime older than this release write unsigned rows, so events spooled
-    during an upgrade land there: upgrade the hooks and the recorder
-    together.
+- **Spooled hook events are signed, and unsigned ones are set aside.**
+  Hooks sign each row they write to the hook spool with the same key the
+  recorder checks (`AGENTMETRY_API_KEY`, else the install's ingest
+  token, else its full token), and the recorder replays only rows with a
+  valid signature, so a local user who can write the spool directory
+  cannot add events to the trail through it. A row without a valid
+  signature is moved to `hook-spool.rejected.jsonl` rather than replayed
+  or deleted, and `agentmetry doctor` reports the file. Hooks running a
+  runtime older than this release write unsigned rows, so events spooled
+  during an upgrade land there: upgrade the hooks and the recorder
+  together.
 
-  - **Tool-policy deny rules see every string a call carries.** A deny or
-      ask rule now matches when any command, nested command, patch or path
-      in the call matches it, so an extra argument cannot stand in front of
-      the real one, and a deny rule that inspects the command blocks a call
-      that carries no string at all. Allow rules are still judged on the
-      call's primary string, so an extra argument cannot satisfy one. The
-      policy also reads `target_file` and `filePath` as paths, as the hook
-      already did, so a config write under either key is caught and an
-      ordinary write is not denied. A manifest rule with no `id` or no
-      `tools` is skipped with a warning instead of loading as a rule that
-      can never match.
+- **Tool-policy deny rules see every string a call carries.** A deny or
+  ask rule now matches when any command, nested command, patch or path
+  in the call matches it, so an extra argument cannot stand in front of
+  the real one, and a deny rule that inspects the command blocks a call
+  that carries no string at all. Allow rules are still judged on the
+  call's primary string, so an extra argument cannot satisfy one. The
+  policy also reads `target_file` and `filePath` as paths, as the hook
+  already did, so a config write under either key is caught and an
+  ordinary write is not denied. A manifest rule with no `id` or no
+  `tools` is skipped with a warning instead of loading as a rule that
+  can never match.
 
 - **Client claims are checked before they are recorded.** An ingested
   `operator.source` outside the known values is recorded as a plain
@@ -140,12 +140,12 @@ and the input hash.
   oldest, and per-session quota keys are cut to 128 characters.
 
 - **Smaller hardening.** Terminal control sequences are stripped from
-      MCP config and server text in `doctor` and MCP output and from error
-      text the MCP proxy records. Restricted-tool names fold dots and
-        whitespace as well as case, `_` and `-`. The ingest token's temporary
-        file is made owner-only before it is renamed into place (outside
-              Windows), and a failure to restrict the token's permissions is logged
-              rather than ignored. The demo dashboard binds 127.0.0.1 explicitly.
+  MCP config and server text in `doctor` and MCP output and from error
+  text the MCP proxy records. Restricted-tool names fold dots and
+    whitespace as well as case, `_` and `-`. The ingest token's temporary
+    file is made owner-only before it is renamed into place (outside
+          Windows), and a failure to restrict the token's permissions is logged
+          rather than ignored. The demo dashboard binds 127.0.0.1 explicitly.
 
 ## [0.22.0] - 2026-11-30
 
