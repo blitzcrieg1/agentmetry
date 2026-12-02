@@ -1323,7 +1323,7 @@ def cmd_otel(args: argparse.Namespace) -> int:
             print(line)
         return 0
     if args.print_env:
-        for line in otel_ingest.claude_env_lines(port):
+        for line in otel_ingest.claude_env_lines(port, show_key=True):
             print(line)
         return 0
 
