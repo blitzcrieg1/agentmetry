@@ -39,6 +39,30 @@ to tell whether two weeks measured the same rules. The lines for 0.14.0 to
   SSH store writes. The bundled benchmark grows to 130 cases with 67
   expected findings, still zero misses and zero false positives.
 
+### Security
+
+- **Spooled hook events are signed, and unsigned ones are set aside.**
+  Hooks sign each row they write to the hook spool with the same key the
+  recorder checks (`AGENTMETRY_API_KEY`, else the install's ingest
+  token, else its full token), and the recorder replays only rows with a
+  valid signature, so
+  a local user who can write the spool directory cannot add events to
+  the trail through it (#548). A row without a valid signature is moved
+  to `hook-spool.rejected.jsonl` rather than replayed or deleted, and
+  `agentmetry doctor` reports the file. Hooks running a runtime older
+  than this release write unsigned rows, so events spooled during an
+  upgrade land there: upgrade the hooks and the recorder together.
+
+- **Tool-policy deny rules see every string a call carries.** A deny or
+  ask rule now matches when any command, nested command, patch or path
+  in the call matches it, so an extra argument cannot stand in front of
+  the real one, and a deny rule that inspects the command blocks a call
+  that carries no string at all (#548). Allow rules are still judged on
+  the call's primary string, so an extra argument cannot satisfy one.
+  The policy also reads `target_file` and `filePath` as paths, as the
+  hook already did, so a config write under either key is caught and an
+  ordinary write is not denied.
+
 ### Fixed
 
 - **A setup-script `export` of a token no longer opens the cloud-CLI

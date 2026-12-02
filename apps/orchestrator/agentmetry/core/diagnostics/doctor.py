@@ -789,19 +789,33 @@ def _check_spool(report: DoctorReport) -> None:
     from agentmetry.core.audit.spool import (
         MAX_AGE_SECONDS,
         expired_path,
+        rejected_path,
         spool_depth,
         spool_oldest_age_seconds,
     )
 
     depth = spool_depth()
     quarantined = expired_path()
+    # Rows the drain refused for a missing or bad signature. A hook running an
+    # older runtime than the recorder writes these, and so does anyone forging
+    # events, so the operator has to look rather than be told which.
+    rejected = rejected_path()
+    rejected_note = (
+        f". Rows without a valid signature were set aside unreplayed: {rejected}"
+        " (hooks on an older runtime than the recorder write these)"
+        if rejected.is_file()
+        else ""
+    )
 
     if depth == 0:
         if quarantined.is_file():
             report.warn(
                 "spool",
-                f"Spool empty, but past events were quarantined unreplayed: {quarantined}",
+                f"Spool empty, but past events were quarantined unreplayed: {quarantined}"
+                + rejected_note,
             )
+        elif rejected_note:
+            report.warn("spool", "Spool empty" + rejected_note)
         else:
             # An empty spool means nothing is waiting, not that capture works:
             # a machine with no hooks and no recorder has an empty spool too.
@@ -819,10 +833,10 @@ def _check_spool(report: DoctorReport) -> None:
         else:
             message += f". The oldest become unreplayable in {remaining:.0f}h"
         message += ". Is the orchestrator running and reachable at the hook's base URL?"
-        report.fail("spool", message)
+        report.fail("spool", message + rejected_note)
         return
 
-    report.warn("spool", message)
+    report.warn("spool", message + rejected_note)
 
 
 def _check_manifests(report: DoctorReport) -> None:
