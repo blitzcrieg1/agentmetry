@@ -66,6 +66,22 @@ context-mode, a plugin with about 34k stars, routes shell commands through MCP
 inputs the command detections could not read. The detection pass merged in
 [#435](https://github.com/blitzcrieg1/agentmetry/pull/435) on 2026-11-18.
 
+**State on 2026-12-01: the ruleset has not held still since.** After the pass,
+rule changes landed one PR at a time (the #317 slices, bounty contributions,
+Guard egress rules), and nine of the ten releases from 0.13.0 to 0.22.0 moved
+the fingerprint. `CHANGELOG.md` now states the fingerprint for every release.
+The clock was restarted on 2026-11-27 on 0.16.0's ruleset (`0fe872d1`), the
+rules moved again the next day, and `dogfood` prints "RULESET CHANGED ... the
+run cannot pass". Whether to freeze again for a fresh four weeks or stop
+quoting the gate is the maintainer's decision and has not been made. Until it
+is, do not quote any green-week number as current.
+
+The recorder on the dogfood machine also sent no agent events from 2026-11-27
+to 2026-11-30: Codex last reached the trail at 2026-11-26 18:59 UTC, most
+likely because rewriting its hooks put them behind Codex's `/hooks` trust
+prompt again. Count events per `source.app` in the trail before trusting a
+week, not just the total.
+
 That flip is worth knowing about. **A week scored red on untriaged detections
 can be rescued at any time**, because `assess` reads the disposition store
 on every run (`core/audit/dogfood.py:288`) rather than freezing a verdict when
@@ -98,9 +114,13 @@ fingerprint has not moved before opening any PR that touches
 
 ```bash
 apps/orchestrator/.venv/Scripts/python.exe -c "from agentmetry.core.audit.dogfood import ruleset_fingerprint; print(ruleset_fingerprint()[:16])"
-# expect 01e0a0c3339f6d80 for the 0.13.0 source
-# expect ecccbe61f732071d
+# expect 12f089ec97f280a5 for 0.22.0 (master on 2026-12-01)
 ```
+
+Every release's value is in `CHANGELOG.md`. Check the recorder that is actually
+running too, with its own interpreter: on the dogfood machine that is
+`%LOCALAPPDATA%\Agentmetry\recorder-runtimes\<version>\Scripts\python.exe`, not
+this checkout's venv.
 
 Four of the five parked detection-precision bugs were fixed in 0.7.0 and are
 closed: #44, #49, #50, #51. Fixing them is why the clock restarted.
@@ -126,15 +146,12 @@ dogfood trail through the new rules and compare against the dispositions, so
 the false-positive drop on real traffic is measured rather than claimed. That
 figure replaces the green-week streak as the number worth quoting.
 
-When rolling out 0.13.0, update the recorder and verify its active fingerprint.
-Restart the clock with `agentmetry dogfood --start --restart` after the new
-ruleset is running. Update the site and skills after publication. Historical
-results for fingerprint `15846a0915769d4a` belong to the previous ruleset.
-#345, #346 and #347 landed together and moved the fingerprint from
-`15846a0915769d4a` to `ecccbe61f732071d`. That restarts the dogfood clock.
+The pass shipped in 0.13.0 as `01e0a0c3339f6d80`. Historical results for
+`15846a0915769d4a` belong to the previous ruleset (2026-08-30 to 2026-11-14).
+#345, #346 and #347 landed in #502 on 2026-11-26 and shipped in 0.16.0
+(`0fe872d176eddd56`). An earlier version of this file said they moved the
+fingerprint to `ecccbe61f732071d`; no release ever carried that value.
 **Still parked: [#55](https://github.com/blitzcrieg1/agentmetry/issues/55).**
-It will move the fingerprint again, so land it in one pass rather than
-piecemeal, and expect another restart when it lands.
 
 Files in `detection/` that are **not** frozen and are safe to edit:
 `disposition.py`, `live.py`, `live_store.py`, `benchmark.py`, `yaml_rules.py`,
@@ -149,7 +166,7 @@ stale and should be fixed.
 
 1. **The code**, and a command you can run
 2. **`CHANGELOG.md`**, what shipped, per release
-3. **`ROADMAP.md`**, what is being worked on. Refreshed 2026-10-23, status table 2026-11-09
+3. **`ROADMAP.md`**, what is being worked on. Refreshed 2026-10-23, status table 2026-12-01
 4. **Open GitHub issues**
 5. Everything else
 
@@ -228,48 +245,25 @@ somebody can run. If a number cannot be produced on demand, it does not go in.
 
 ## What the project is actually short of
 
-Not code. As of 2026-11-12 there are 2491 tests collected in CI, zero open
-code scanning alerts, one open Dependabot alert (dashboard development
-dependency `minimatch`, #116), OpenSSF Scorecard 7.8, a
-dogfood gate that passed 4 of 4 on 2026-10-02 and now prints "10 of 4, Gate
-PASSED" with every complete week green (triage is what keeps it that way;
-untriaged criticals turn a week red),
-`agentmetry demo`
-runnable with nothing installed (`uvx agentmetry demo`), 0.12.1 on PyPI
-(released 2026-11-14: Claude Code turns that were interrupted or failed close
-their open approval asks, a failed call is no longer recorded as a denial,
-subagent stops are recorded, and an MCP result flagged `isError` is recorded as
-failed, with the ruleset fingerprint unchanged), 0.12.0 before it
-(released 2026-11-12: evidence snapshots on live detections, Claude Code
-tool-use IDs with the reported result, and a tighter shell policy for agent
-config writes, with the ruleset fingerprint unchanged), 0.11.0 before it
-(released 2026-11-08: the Identity page and the account an agent reported;
-the read of Codex's `auth.json` is off unless `AGENTMETRY_CODEX_AUTH_DOMAIN=1`,
-because that file holds live credentials), 0.10.6 before it
-(released 2026-11-05: six fixes from an outside audit; a deeply nested or
-oversized hook payload is recorded as unparsed instead of crashing the hook,
-the hook debug line no longer writes arguments, a forwarding destination that
-answers 401, 403, 404 or 407 holds the cursor instead of dead-lettering, and
-`doctor` warns while one is failing), 0.10.5 before it
-(released 2026-11-04: two hook fields the receiver dropped, the
-partial-classification marker and the HMAC label, now survive HTTP ingest;
-full-argument capture redacts at every depth; `doctor` no longer stalls on a
-long trail or reports on another install's recorder), 0.10.4 before it
-(released 2026-10-31: the hook classifies 8 KiB of a command, because 0.10.3's
-64 KiB let one crafted command hold the hook for 30 s or more, and block mode
-asks on a command it could not classify in full), 0.10.3 before it
-(released 2026-10-30: the external audit's whole-command classification,
-scrubbed error reasons and dashboard-origin fixes), 0.10.2 before that
-(released 2026-10-25: `scan` reads the AGENTS.md and CLAUDE.md files an agent
-loads by itself, and the config block rule covers Codex), and 0.10.1 earlier
-(released 2026-10-23: 0.10.0's `agentmetry scan`, MCP proxy check, Windows
-Codex hooks, ingest rate limits and redesigned dashboard, plus the dashboard
-actually inside the package; 0.10.0 had none, which only a clean-environment
-install from PyPI showed. Walk the README from a fresh venv before a release,
-not from the checkout). Check alerts with
+Not code. As of 2026-12-01: 0.22.0 on PyPI (what each release changed is in
+`CHANGELOG.md`, not here), 3239 tests collected in CI, zero open code scanning
+and Dependabot alerts, OpenSSF Scorecard 8, the benchmark at 126 cases with 0
+missed and 0 false positives, `agentmetry demo` runnable with nothing installed
+(`uvx agentmetry demo`, checked from a fresh install of 0.22.0), and a dogfood
+gate that cannot currently pass (see the freeze section). Walk the README from
+a fresh venv before a release, not from the checkout: 0.10.0 shipped without
+its dashboard and only a clean install showed it. Check alerts with
 `gh api repos/blitzcrieg1/agentmetry/dependabot/alerts?state=open` rather than
-trusting this line. There are also **zero external users and zero
-design-partner tenants**. The first outreach went out on 2026-10-31: two
+trusting this line.
+
+**Outside contributors now exist; outside users still do not.** The bounty
+program (#454, Discussion #476) brought the first merged outside engineering
+from 2026-11-25: DLP rules, detection traits, corpus cases and the canary
+command, credited in `CONTRIBUTORS.md`. No paid round has been announced and
+there are no GitHub sponsors, so do not describe bounties as paid. Two sibling
+repositories appeared in the same weeks: `agentmetry-guard` (Rust egress
+sidecar, v0.4.0) and `spoor` (Rust policy broker). There are still **zero
+external users and zero design-partner tenants** on record. The first outreach went out on 2026-10-31: two
 critique-asks by email, and integration questions posted as GitHub
 Discussions on AiSOC, Shuffle, SigmaHQ and Velociraptor. Recipients and
 replies are in the private log. Two earlier sends were recorded on 2026-10-23
@@ -325,6 +319,14 @@ comfortable engineering task instead.
 ---
 
 ## Feature development is stopped
+
+**Status on 2026-12-01: this rule was not followed, and its standing is
+undecided.** From 2026-11-18 to 2026-11-30, ten releases shipped new commands
+(`canary`, GitHub preflight), detection traits, DLP rules, Guard support and a
+bounty program, and no named person or pilot asked for them. The outreach log
+has no entry after 2026-11-17. The maintainer has not said whether the rule
+below is lifted or back in force. Ask before treating feature work as allowed,
+and do not delete this section on your own judgement.
 
 **Decided by the maintainer on 2026-10-23: maintenance only, until a restart
 trigger fires.** This applies to every agent working in this repository, not

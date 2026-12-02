@@ -32,6 +32,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -698,6 +699,14 @@ def record_observation(
         return "changed" if previous else "new"
 
 
+#: Terminal control characters stripped from server-reported text before printing.
+_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _term_clean(value: Any) -> str:
+    return _CONTROL_CHARS.sub("", str(value))
+
+
 def schema_summary_lines(store: SchemaStore | None = None) -> list[str]:
     """Operator-facing overlay for `agentmetry mcp`. Never prints descriptions."""
     store = store if store is not None else load_store()
@@ -709,9 +718,12 @@ def schema_summary_lines(store: SchemaStore | None = None) -> list[str]:
     lines = [
         f"  schema digest: {store.digest()[:16]} ({len(store.servers)} server(s) observed)"
     ]
+    # Server-controlled text (serverInfo.version, names): strip terminal control
+    # sequences before rendering (#sunfire CWE-117).
     for name, rec in sorted(store.servers.items()):
-        extra = f", was {rec.previous[:16]}" if rec.previous else ""
-        version = f", v={rec.server_version}" if rec.server_version else ""
+        name = _term_clean(name)
+        extra = f", was {_term_clean(rec.previous)[:16]}" if rec.previous else ""
+        version = f", v={_term_clean(rec.server_version)}" if rec.server_version else ""
         notify = (
             ", listChanged"
             if rec.list_changed
