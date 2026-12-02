@@ -3295,10 +3295,10 @@ def classify_command(command: str, *, _depth: int = 0) -> list[str]:
             and not _READS_CREDENTIAL_FILE.search(written)
         ):
             traits.append("credential_env_load")
-                # A line that only sets a token variable provisions the shell the
+        # A line that only sets a token variable provisions the shell the
         # same way -- but only when the signal is the token itself. When
         # the assignment names a credential *file* (`export
-# F=~/.aws/credentials`) the file read is the signal, and labelling
+        # F=~/.aws/credentials`) the file read is the signal, and labelling
         # the line a load would drop the event before the later send is
         # ever seen (review of #551). A later command that sends the token
         # names it and is caught in that command (#431).
