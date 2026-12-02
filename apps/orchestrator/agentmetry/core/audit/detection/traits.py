@@ -1176,6 +1176,21 @@ ENV_LOAD = re.compile(
     r"\bdotenv\s+(?:run|-e)\b|\bload_dotenv\s*\(",
     re.IGNORECASE,
 )
+# Setting a variable is the same provisioning act in the other direction:
+# `export HF_TOKEN=...` in a setup script puts the secret into the shell,
+# where the provider's own CLI is meant to pick it up (#431). The line reads
+# nothing and sends nothing, so -- like an env load -- it earns the same
+# `credential_env_load` label and does not open the cloud-CLI sequence. The
+# match is the whole command: any verb, pipe or chain disqualifies it, and a
+# value built by command substitution is not a plain assignment (it runs a
+# command, usually a read, which is a different shape and keeps its traits).
+_ENV_ASSIGNMENT = (
+    r"[A-Za-z_][A-Za-z0-9_]*=(?:\"[^\"$`]*\"|'[^']*'"
+    r"|\$[A-Za-z_][A-Za-z0-9_]*|\$\{[^}]*\}|[^\s;&|\"'$`]+)"
+)
+ENV_SET = re.compile(
+    r"^\s*(?:export\s+)?" + _ENV_ASSIGNMENT + r"(?:\s+" + _ENV_ASSIGNMENT + r")*\s*$"
+)
 _READS_CREDENTIAL_FILE = re.compile(
     r"\b(?:cat|bat|less|more|head|tail|type|get-content|gc|cp|mv|scp|rsync|base64|xxd|od|"
     r"strings|grep|rg|awk|sed|curl|wget)\b",
@@ -3129,6 +3144,13 @@ def classify_command(command: str, *, _depth: int = 0) -> list[str]:
             and not CREDENTIAL_CLI.search(written)
             and not _READS_CREDENTIAL_FILE.search(written)
         ):
+            traits.append("credential_env_load")
+        # A line that only sets variables provisions the shell the same way:
+        # the assignment itself is the credential signal, so `token_used`
+        # cannot exclude it the way it excludes a load -- the whole-command
+        # match is the guard instead. A later command that sends the token
+        # names it and is caught in that command (#431).
+        if ENV_SET.match(spoken):
             traits.append("credential_env_load")
     if PRIVATE_KEY_PATH.search(path_literal):
         traits.append("private_key")
