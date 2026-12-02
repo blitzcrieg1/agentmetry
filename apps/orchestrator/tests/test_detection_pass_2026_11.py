@@ -634,9 +634,9 @@ def test_assignment_naming_a_credential_file_is_not_a_load(command):
 @pytest.mark.parametrize(
         "command",
         [
-                    "export COPY=$HF_TOKEN",
-                    "export COPY=${HF_TOKEN}",
-                    "export X=$GITHUB_TOKEN",
+        "export COPY=$HF_TOKEN",
+        "export COPY=${HF_TOKEN}",
+        "export X=$GITHUB_TOKEN",
         ],
 )
 def test_assignment_copying_a_token_variable_is_not_a_load(command):
