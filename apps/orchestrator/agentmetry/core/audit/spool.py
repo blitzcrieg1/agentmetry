@@ -45,9 +45,40 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+import hmac
+import hashlib
+
+from agentmetry.core import api_token
 from agentmetry.core.config import settings
 
 logger = logging.getLogger(__name__)
+
+#: A spool line longer than this is not a hook row; hooks cap their payloads
+#: well below it. Anything bigger is counted corrupt, never parsed.
+MAX_LINE_BYTES = 1024 * 1024
+
+
+def sign_spool_row(row: dict[str, Any], key: bytes) -> str:
+    """HMAC-SHA256 over the canonical row without the signature itself."""
+    body = {k: v for k, v in row.items() if k != "sig"}
+    blob = json.dumps(body, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+    return hmac.new(key, blob, hashlib.sha256).hexdigest()
+
+
+def spool_row_valid(row: dict[str, Any], key: bytes) -> bool:
+    """True when the row carries a valid hook signature.
+
+    With no key configured (auth disabled, development only) rows are
+    accepted unsigned, matching the unauthenticated HTTP ingest of the same
+    mode. With a key, an unsigned or tampered row is an injection attempt
+    into the trail and is rejected.
+    """
+    if not key:
+        return True
+    sig = row.get("sig")
+    if not isinstance(sig, str) or not sig:
+        return False
+    return hmac.compare_digest(sig, sign_spool_row(row, key))
 
 # Matches scripts/agentmetry_ingest.py — a payload older than this is not
 # replayed. It is quarantined, never discarded.
@@ -185,18 +216,26 @@ def read_spool(path: Path | None = None) -> tuple[list[dict[str, Any]], int]:
     """Return (replayable payloads, unreplayable count) without touching the file.
 
     Pure inspection: `doctor` and the dogfood report call this to size the
-    backlog, and neither should have a side effect on the trail.
+    backlog, and neither should have a side effect on the trail. Inspection
+    does not verify signatures; only a drain admits payloads to the trail.
     """
     target = path or spool_path()
-    payloads, expired, corrupt = _parse_file(target)
+    payloads, expired, corrupt = _parse_file(target, verify=False)
     return payloads, len(expired) + corrupt
 
 
-def _parse_file(target: Path) -> tuple[list[dict[str, Any]], list[str], int]:
-    """(replayable payloads, raw expired lines, corrupt line count)."""
+def _parse_file(target: Path, *, verify: bool = True) -> tuple[list[dict[str, Any]], list[str], int]:
+    """(replayable payloads, raw expired lines, corrupt line count).
+
+    With `verify` (the drain path), a row is replayable only if it carries a
+    valid HMAC signature from a hook holding the install token. In a
+    machine-wide install the spool directory is writable by every local user,
+    so an unsigned row is an attempt to forge audit events, not a payload.
+    """
     if not target.is_file():
         return [], [], 0
 
+    key = api_token.signing_key() if verify else b""
     now = datetime.now(timezone.utc)
     payloads: list[dict[str, Any]] = []
     expired: list[str] = []
@@ -204,6 +243,9 @@ def _parse_file(target: Path) -> tuple[list[dict[str, Any]], list[str], int]:
     try:
         with target.open("r", encoding="utf-8", errors="replace") as fh:
             for line in fh:
+                if len(line) > MAX_LINE_BYTES:
+                    corrupt += 1
+                    continue
                 stripped = line.strip()
                 if not stripped:
                     continue
@@ -213,6 +255,12 @@ def _parse_file(target: Path) -> tuple[list[dict[str, Any]], list[str], int]:
                     corrupt += 1
                     continue
                 if not isinstance(row, dict):
+                    corrupt += 1
+                    continue
+                if verify and not spool_row_valid(row, key):
+                    logger.warning(
+                        "Hook spool: rejecting unsigned or badly signed row in %s", target
+                    )
                     corrupt += 1
                     continue
                 payload = row.get("payload")

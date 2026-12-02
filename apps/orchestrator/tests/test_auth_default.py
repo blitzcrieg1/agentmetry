@@ -175,8 +175,19 @@ def test_a_websocket_without_a_token_is_refused(client: TestClient):
 
 
 def test_a_websocket_with_the_token_connects(client: TestClient, token_file: Path):
-    with client.websocket_connect(f"/ws/global?token={_token(token_file)}"):
+    # The token travels in a header, never in the URL: a query-string credential
+    # lands in proxy and shell history logs.
+    with client.websocket_connect("/ws/global", headers={"X-API-Key": _token(token_file)}):
         pass
+
+
+def test_a_websocket_query_token_is_refused_when_auth_is_on(client: TestClient, token_file: Path):
+    from starlette.websockets import WebSocketDisconnect
+
+    with pytest.raises(WebSocketDisconnect) as exc:
+        with client.websocket_connect(f"/ws/global?token={_token(token_file)}") as ws:
+            ws.receive_text()
+    assert exc.value.code == 4401
 
 
 def test_a_dashboard_session_opens_a_websocket_from_a_loopback_page(client: TestClient, token_file: Path):

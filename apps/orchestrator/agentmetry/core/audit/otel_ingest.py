@@ -27,7 +27,6 @@ Claude Code side (code.claude.com/docs/en/monitoring-usage)::
 
 from __future__ import annotations
 
-import gzip
 import json
 import os
 import sys
@@ -37,6 +36,10 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
+import hmac
+import zlib
+
+from agentmetry.core import api_token
 from agentmetry.core.account import account_for_otel
 from agentmetry.hooks.ingest import _hash_tool_args, post_ingest, redact_arguments
 
@@ -44,6 +47,52 @@ from agentmetry.hooks.ingest import _hash_tool_args, post_ingest, redact_argumen
 #: when OTEL_LOG_TOOL_DETAILS is on, and nothing about it needs another host.
 LISTEN_HOST = "127.0.0.1"
 DEFAULT_PORT = 4318
+
+#: A local process that is not the exporter gets this far and no further:
+#: loopback-only is not authentication. With a token configured (the default
+#: once the recorder has booted), POSTs must present it like /audit/ingest.
+def _authorized(handler: BaseHTTPRequestHandler) -> bool:
+    key = api_token.signing_key()
+    if not key:
+        return True  # auth disabled (development only)
+    presented = (handler.headers.get("X-API-Key") or "").encode("utf-8")
+    return hmac.compare_digest(presented, key)
+
+
+#: Body caps: a lying Content-Length must not drive an unbounded read, and a
+#: small gzip body must not expand without bound (decompression bomb).
+MAX_BODY_BYTES = 8 * 1024 * 1024
+MAX_DECOMPRESSED_BYTES = 16 * 1024 * 1024
+
+
+def _read_body(handler: BaseHTTPRequestHandler) -> bytes | None:
+    """Read the request body, capped. None means "too large, already replied"."""
+    try:
+        length = int(handler.headers.get("Content-Length") or 0)
+    except ValueError:
+        return None
+    if length > MAX_BODY_BYTES:
+        return None
+    chunks: list[bytes] = []
+    remaining = length
+    while remaining > 0:
+        chunk = handler.rfile.read(min(remaining, 64 * 1024))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        remaining -= len(chunk)
+        if sum(len(c) for c in chunks) > MAX_BODY_BYTES:
+            return None
+    return b"".join(chunks)
+
+
+def _gunzip_capped(raw: bytes) -> bytes | None:
+    """Decompress with a hard cap on the output size. None means "bomb"."""
+    decomp = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    out = decomp.decompress(raw, MAX_DECOMPRESSED_BYTES + 1)
+    if len(out) > MAX_DECOMPRESSED_BYTES or not decomp.eof:
+        return None
+    return out
 
 #: Documented event types with no canonical home yet: the schema v1.3 input.
 #: `user_prompt` and `assistant_response` would never be forwarded regardless.
@@ -414,8 +463,13 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
         stats: ReceiverStats = self.server.stats  # type: ignore[attr-defined]
         forward: Forward = self.server.forward  # type: ignore[attr-defined]
-        length = int(self.headers.get("Content-Length") or 0)
-        raw = self.rfile.read(length) if length else b""
+        if not _authorized(self):
+            self._reply(401)
+            return
+        raw = _read_body(self)
+        if raw is None:
+            self._reply(413)
+            return
 
         if self.path.startswith("/v1/metrics"):
             # Aggregates, not session events. Acknowledge so the exporter does
@@ -434,9 +488,12 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if (self.headers.get("Content-Encoding") or "").lower() == "gzip":
             try:
-                raw = gzip.decompress(raw)
-            except OSError:
+                raw = _gunzip_capped(raw)
+            except zlib.error:
                 self._reply(400)
+                return
+            if raw is None:
+                self._reply(413)
                 return
         try:
             export = json.loads(raw or b"{}")

@@ -35,13 +35,22 @@ _COMMAND_KEYS = ("command", "cmd", "script", "CommandLine")
 _PATH_KEYS = ("path", "filepath", "file_path", "AbsolutePath", "TargetFile")
 
 
-def redact_arguments(args: Any) -> Any:
+def redact_arguments(args: Any, _depth: int = 0) -> Any:
+    """Mirror of the hook's redact_arguments (tests assert identical digests)."""
+    from agentmetry.core.audit.redaction import is_sensitive_key
+
+    if _depth > 32:
+        return "<redacted-depth>"
     if isinstance(args, dict):
         return {
-            k: ("<redacted>" if str(k).lower() in REDACT_KEYS else v)
+            k: ("<redacted>" if is_sensitive_key(k) else redact_arguments(v, _depth + 1))
             for k, v in args.items()
         }
-    return {"value": args} if args is not None else {}
+    if isinstance(args, (list, tuple)):
+        return [redact_arguments(v, _depth + 1) for v in args]
+    if _depth == 0:
+        return {} if args is None else {"value": args}
+    return args
 
 
 def canonical_arguments(args: Any) -> str:
