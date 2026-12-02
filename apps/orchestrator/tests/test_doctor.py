@@ -375,9 +375,25 @@ def test_an_empty_spool_does_not_claim_capture_works(tmp_path: Path, monkeypatch
 
     monkeypatch.setattr(spool, "spool_depth", lambda: 0)
     monkeypatch.setattr(spool, "expired_path", lambda: tmp_path / "none.jsonl")
+    monkeypatch.setattr(spool, "rejected_path", lambda: tmp_path / "none-rejected.jsonl")
     report = run_doctor(vault_path=tmp_path / "no-such-vault")
     msg = _finding(report, "spool").message
     assert msg == "No pending hook spool"
+
+
+def test_rejected_spool_rows_are_reported(tmp_path: Path, monkeypatch):
+    """Rows refused for a missing signature must not vanish from view either."""
+    from agentmetry.core.audit import spool
+
+    rejected = tmp_path / "hook-spool.rejected.jsonl"
+    rejected.write_text('{"payload": {}}\n', encoding="utf-8")
+    monkeypatch.setattr(spool, "spool_depth", lambda: 0)
+    monkeypatch.setattr(spool, "expired_path", lambda: tmp_path / "none.jsonl")
+    monkeypatch.setattr(spool, "rejected_path", lambda: rejected)
+    report = run_doctor(vault_path=tmp_path / "no-such-vault")
+    finding = _finding(report, "spool")
+    assert finding.severity == "warn"
+    assert str(rejected) in finding.message
 
 
 def test_a_wheel_install_is_not_told_to_run_install_ps1(tmp_path: Path, monkeypatch):

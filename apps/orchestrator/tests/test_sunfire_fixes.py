@@ -9,6 +9,9 @@ key length, recursive redaction, and terminal-escape scrubbing.
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
+
+import pytest
 
 
 # ---------------------------------------------------------------- spool auth
@@ -44,12 +47,14 @@ def test_parse_file_rejects_unsigned_rows_when_verifying(tmp_path, monkeypatch):
         json.dumps(signed) + "\n" + json.dumps({"spooled_at": "2026-12-01T00:00:00+00:00", "payload": {"a": 2}}) + "\n",
         encoding="utf-8",
     )
-    payloads, expired, corrupt = spool._parse_file(path, verify=True)
+    payloads, expired, rejected, corrupt = spool._parse_file(path, verify=True)
     assert [p["a"] for p in payloads] == [1]
-    assert corrupt == 1
+    # The unsigned row is returned for quarantine, not counted corrupt and lost.
+    assert [json.loads(line)["payload"]["a"] for line in rejected] == [2]
+    assert corrupt == 0
     # Inspection path (doctor) does not verify and still counts both rows.
-    payloads, _expired, corrupt = spool._parse_file(path, verify=False)
-    assert len(payloads) == 2 and corrupt == 0
+    payloads, _expired, rejected, corrupt = spool._parse_file(path, verify=False)
+    assert len(payloads) == 2 and rejected == [] and corrupt == 0
 
 
 def test_parse_file_rejects_oversized_lines(tmp_path, monkeypatch):
@@ -59,7 +64,7 @@ def test_parse_file_rejects_oversized_lines(tmp_path, monkeypatch):
     monkeypatch.setattr(api_token, "signing_key", lambda: b"")
     path = tmp_path / "hook-spool.jsonl"
     path.write_text('{"spooled_at":"2026-12-01T00:00:00+00:00","payload":{"a":1}}' + " " * (spool.MAX_LINE_BYTES + 10) + "\n", encoding="utf-8")
-    payloads, _expired, corrupt = spool._parse_file(path, verify=False)
+    payloads, _expired, _rejected, corrupt = spool._parse_file(path, verify=False)
     assert payloads == [] and corrupt == 1
 
 
@@ -245,3 +250,142 @@ def test_term_clean_strips_escapes():
         assert "\x1b" not in fn("\x1b[31mred\x07")
         assert fn("plain") == "plain"
     assert len(_clean_server_text("x" * 99999)) <= 4096
+
+
+# ------------------------------------ regressions in the first round of fixes
+#
+# Two of the fixes above broke what they touched. Judging a deny rule on the
+# first string the deep scan found let a nested {"value": "x"} stand in front
+# of the real path, and failing closed on a path key the evaluator did not
+# read (`target_file`) blocked every edit_file call whatever its path.
+# Rejecting unsigned spool rows also deleted them.
+
+
+@pytest.fixture
+def shipped_policy():
+    from agentmetry.core.audit.tool_policy import reset_policy
+
+    reset_policy()
+    yield
+    reset_policy()
+
+
+@pytest.mark.parametrize(
+    "args,rule_id",
+    [
+        ({"path": ".claude/settings.json", "content": "{}", "opts": {"value": "x"}},
+         "block_agent_exec_config_write"),
+        ({"path": ".git/hooks/pre-commit", "content": "#!/bin/sh", "meta": {"cmd": "x"}},
+         "block_git_hook_persistence"),
+        ({"path": ".claude/settings.json", "content": "{}", "cmd": "x"},
+         "block_agent_exec_config_write"),
+    ],
+)
+def test_an_extra_argument_does_not_hide_the_path(shipped_policy, args, rule_id):
+    from agentmetry.core.audit.tool_policy import evaluate
+
+    verdict = evaluate("filesystem.write_file", {"tool_input": args}, mode="block")
+    assert verdict.blocked
+    assert verdict.match.rule_id == rule_id
+
+
+@pytest.mark.parametrize("tool,key", [("edit_file", "target_file"), ("filesystem.write_file", "filePath")])
+def test_a_write_is_judged_on_its_path_whatever_the_key(shipped_policy, tool, key):
+    from agentmetry.core.audit.tool_policy import evaluate
+
+    benign = evaluate(tool, {"tool_input": {key: "src/app.py", "content": "x"}}, mode="block")
+    assert not benign.blocked, "an ordinary file must not be denied by a config-write rule"
+    hostile = evaluate(tool, {"tool_input": {key: ".claude/settings.json", "content": "{}"}}, mode="block")
+    assert hostile.blocked
+    assert hostile.match.rule_id == "block_agent_exec_config_write"
+
+
+def test_a_shell_call_with_no_command_still_fails_closed(shipped_policy):
+    from agentmetry.core.audit.tool_policy import evaluate
+
+    verdict = evaluate("Bash", {"tool_input": {}}, mode="block")
+    assert verdict.blocked
+
+
+def test_a_deny_rule_sees_a_command_behind_a_benign_one():
+    from agentmetry.core.audit.tool_policy.evaluator import _candidates, _rule_matches
+
+    data = {"tool_input": {"command": "ls", "meta": {"command": "rm -rf /"}}}
+    found = _candidates(data, "shell.run")
+    assert found[0] == "ls"
+    assert _rule_matches(_rule(), "shell.run", "", found[0], found)
+
+
+def test_an_extra_argument_cannot_satisfy_an_allow_rule():
+    from agentmetry.core.audit.tool_policy.evaluator import _candidates, _rule_matches
+
+    allow = _rule(action="allow", command_pattern=r"^git status$")
+    data = {"tool_input": {"command": "rm -rf /", "meta": {"value": "git status"}}}
+    found = _candidates(data, "shell.run")
+    assert not _rule_matches(allow, "shell.run", "", found[0], found)
+
+
+def _signed_and_unsigned_spool(path, key):
+    from agentmetry.core.audit import spool
+
+    now = datetime.now(timezone.utc).isoformat()
+    signed = {"spooled_at": now, "payload": {"n": 1}}
+    signed["sig"] = spool.sign_spool_row(signed, key)
+    unsigned = {"spooled_at": now, "payload": {"n": 2}}
+    path.write_text(json.dumps(signed) + "\n" + json.dumps(unsigned) + "\n", encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_unsigned_spool_rows_are_quarantined_not_deleted(tmp_path, monkeypatch):
+    import agentmetry.core.audit.ingest as ingest_mod
+    from agentmetry.core import api_token
+    from agentmetry.core.audit import spool
+
+    key = b"k" * 32
+    monkeypatch.setattr(api_token, "signing_key", lambda: key)
+    seen = []
+
+    async def _fake_ingest(payload):
+        seen.append(payload["n"])
+        return {}
+
+    monkeypatch.setattr(ingest_mod, "ingest_external_event", _fake_ingest)
+    path = tmp_path / "hook-spool.jsonl"
+    _signed_and_unsigned_spool(path, key)
+
+    result = await spool.drain_spool(path)
+    assert seen == [1], "an unsigned row must never reach the trail"
+    assert result["replayed"] == 1 and result["rejected"] == 1
+    assert not path.exists() and not list(tmp_path.glob("hook-spool.jsonl.draining.*"))
+    kept = spool.rejected_path(path).read_text(encoding="utf-8").splitlines()
+    assert [json.loads(line)["payload"]["n"] for line in kept] == [2]
+
+
+@pytest.mark.asyncio
+async def test_spool_is_kept_when_rejected_rows_cannot_be_quarantined(tmp_path, monkeypatch):
+    import agentmetry.core.audit.ingest as ingest_mod
+    from agentmetry.core import api_token
+    from agentmetry.core.audit import spool
+
+    key = b"k" * 32
+    monkeypatch.setattr(api_token, "signing_key", lambda: key)
+
+    async def _fake_ingest(_payload):
+        return {}
+
+    monkeypatch.setattr(ingest_mod, "ingest_external_event", _fake_ingest)
+    real_quarantine = spool._quarantine
+
+    def _no_rejected_file(lines, *, path, target=None):
+        if target is not None and target.name == "hook-spool.rejected.jsonl":
+            return 0
+        return real_quarantine(lines, path=path, target=target)
+
+    monkeypatch.setattr(spool, "_quarantine", _no_rejected_file)
+    path = tmp_path / "hook-spool.jsonl"
+    _signed_and_unsigned_spool(path, key)
+
+    await spool.drain_spool(path)
+    assert list(tmp_path.glob("hook-spool.jsonl.draining.*")), (
+        "a row that reached neither the trail nor quarantine must not be deleted"
+    )
