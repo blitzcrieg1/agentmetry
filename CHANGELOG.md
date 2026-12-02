@@ -13,19 +13,48 @@ to tell whether two weeks measured the same rules. The lines for 0.14.0 to
 
 ## [Unreleased]
 
-### Fixed
+### Added
 
-- **A setup-script `export` of a token no longer opens the cloud-CLI
+- **Writes outside the workspace are labelled.** A write that targets a
+  credential store under the user's home (`~/.ssh`, `~/.aws`) or an
+  autostart location (`.config/autostart`, `Library/LaunchAgents`, the
+  Windows Startup folder) carries the `write_outside_workspace`
+  observation. Autostart writes map to ATT&CK T1547 (Boot or Logon
+  Autostart Execution); a credential-store write maps to T1098 (Account
+  Manipulation) only when the file it lands on re-keys the account
+  (`authorized_keys`, `authorized_keys2`, `~/.aws/credentials`) — routine
+  writes such as `ssh-keyscan` output appended to `known_hosts` or a Host
+  block in `~/.ssh/config` carry the label but keep the generic mapping,
+  and a home directory inside a project tree (a fixture under
+  `tests/fixtures/home/<user>/`) earns neither. The label is an
+  observation only: no rule fires from it yet, so the corpus attack case
+  that pairs a planted key with exfiltration fires the existing
+  `credential-exfil` rule on the exfiltration event, not a detection of
+  this label. Community contribution by @rumangsanya (#543), the last
+  slice of #317.
+
+- **Three corpus cases cover the new label.** An attack case pairs a
+  planted `authorized_keys` write with credential exfiltration; two
+  benign cases cover home directories inside a project tree and routine
+  SSH store writes. The bundled benchmark grows to 130 cases with 67
+  expected findings, still zero misses and zero false positives.
+  ### Fixed
+  
+  - **A setup-script `export` of a token no longer opens the cloud-CLI
   sequence.** `export HF_TOKEN=...` followed by `hf upload` fired
-  `credential-read-then-cloud-api` at critical, the mirror image of the
-  `source .env` shape #431 already excused: setting a variable provisions
-  the shell for the provider's own CLI, so a command that only assigns
-  variables now earns `credential_env_load` and does not start the
-  sequence. A later command that sends the token is still caught in that
-  command. The detection corpus adds the case (127 cases, 67 expected
-  findings, zero misses, zero false positives); the literal token at the
-  hook boundary remains an `hf-token-exposed-in-command` finding, as
-  recorded for the issuer cases.
+    `credential-read-then-cloud-api` at critical, the mirror image of the
+      `source .env` shape #431 already excused: setting a variable provisions
+        the shell for the provider's own CLI, so a command that only assigns
+          variables now earns `credential_env_load` and does not start the
+            sequence. A later command that sends the token is still caught in that
+              command. The label applies only when the signal is the token itself: an
+                assignment naming a credential file (`export F=~/.aws/credentials`)
+                  keeps its read, and a `${...}` expansion counts as a plain assignment
+                    only when it names one variable (`${NAME}`), so `${U:-$(cat ...)}` is
+                      not one. The detection corpus adds the case (135 cases, 70 expected
+                        findings, zero misses, zero false positives); the literal token at the
+                          hook boundary remains an `hf-token-exposed-in-command` finding, as
+                            recorded for the issuer cases.
 
 ## [0.22.0] - 2026-11-30
 
