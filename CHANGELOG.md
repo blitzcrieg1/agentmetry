@@ -39,7 +39,26 @@ to tell whether two weeks measured the same rules. The lines for 0.14.0 to
   SSH store writes. The bundled benchmark grows to 130 cases with 67
   expected findings, still zero misses and zero false positives.
 
-### Security
+### Fixed
+
+- **A setup-script `export` of a token no longer opens the cloud-CLI
+  sequence.** `export HF_TOKEN=...` followed by `hf upload` fired
+    `credential-read-then-cloud-api` at critical, the mirror image of the
+    `source.env` shape #431 already excused: setting a variable provisions
+    the shell for the provider's own CLI, so a command that only assigns
+    variables now earns `credential_env_load` and does not start the
+    sequence. A later command that sends the token is still caught in that
+    command. The label applies only when the signal is the token itself: an
+    assignment naming a credential file (`export F=~/.aws/credentials`)
+    keeps its read, and a bare reference (`$NAME`, `${NAME}`) copies a token
+    already in the shell, so it keeps its read too -- only a literal value
+    provisions. The detection corpus adds two cases: the benign export-then-
+    upload shape and an attack case where the copied variable is sent to a
+    collector (136 cases, 71 expected findings, zero misses, zero false
+    positives); the literal token at the hook boundary remains an
+    `hf-token-exposed-in-command` finding, as recorded for the issuer cases.
+
+  ### Security
 
 These came from an automated security scan of this repository on
 2026-12-01 (Mistral Vibe's Sunfire plugin). The fixes landed in #548;
@@ -117,24 +136,6 @@ and the input hash.
                   file is made owner-only before it is renamed into place (outside
                   Windows), and a failure to restrict the token's permissions is logged
                   rather than ignored. The demo dashboard binds 127.0.0.1 explicitly.
-
-                ### Fixed
-
-- **A setup-script `export` of a token no longer opens the cloud-CLI
-  sequence.** `export HF_TOKEN=...` followed by `hf upload` fired
-  `credential-read-then-cloud-api` at critical, the mirror image of the
-  `source .env` shape #431 already excused: setting a variable provisions
-  the shell for the provider's own CLI, so a command that only assigns
-  variables now earns `credential_env_load` and does not start the
-  sequence. A later command that sends the token is still caught in that
-  command. The label applies only when the signal is the token itself: an
-  assignment naming a credential file (`export F=~/.aws/credentials`)
-  keeps its read, and a `${...}` expansion counts as a plain assignment
-  only when it names one variable (`${NAME}`), so `${U:-$(cat ...)}` is
-  not one. The detection corpus adds the case (135 cases, 70 expected
-  findings, zero misses, zero false positives); the literal token at the
-  hook boundary remains an `hf-token-exposed-in-command` finding, as
-  recorded for the issuer cases.
 
 ## [0.22.0] - 2026-11-30
 
