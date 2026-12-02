@@ -1330,7 +1330,10 @@ ENV_LOAD = re.compile(
 # command, usually a read, which is a different shape and keeps its traits).
 _ENV_ASSIGNMENT = (
     r"[A-Za-z_][A-Za-z0-9_]*=(?:\"[^\"$`]*\"|'[^']*'"
-    r"|\$[A-Za-z_][A-Za-z0-9_]*|\$\{[^}]*\}|[^\s;&|\"'$`]+)"
+        # A `${...}` expansion is only a plain reference when it names one
+        # variable (`${NAME}`); `${U:-$(cat ...)}` runs a command inside the
+        # expansion, which is a read, not an assignment (review of #551).
+            r"|\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\}|[^\s;&|\"'$`]+)"
 )
 ENV_SET = re.compile(
     r"^\s*(?:export\s+)?" + _ENV_ASSIGNMENT + r"(?:\s+" + _ENV_ASSIGNMENT + r")*\s*$"
@@ -3292,12 +3295,14 @@ def classify_command(command: str, *, _depth: int = 0) -> list[str]:
             and not _READS_CREDENTIAL_FILE.search(written)
         ):
             traits.append("credential_env_load")
-        # A line that only sets variables provisions the shell the same way:
-        # the assignment itself is the credential signal, so `token_used`
-        # cannot exclude it the way it excludes a load -- the whole-command
-        # match is the guard instead. A later command that sends the token
+                # A line that only sets a token variable provisions the shell the
+                # same way -- but only when the signal is the token itself. When
+                # the assignment names a credential *file* (`export
+                # F=~/.aws/credentials`) the file read is the signal, and labelling
+                # the line a load would drop the event before the later send is
+                # ever seen (review of #551). A later command that sends the token
         # names it and is caught in that command (#431).
-        if ENV_SET.match(spoken):
+                if token_used and not file_read and ENV_SET.match(spoken):
             traits.append("credential_env_load")
     if PRIVATE_KEY_PATH.search(path_literal):
         traits.append("private_key")
