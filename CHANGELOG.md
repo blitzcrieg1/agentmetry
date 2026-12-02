@@ -38,9 +38,10 @@ to tell whether two weeks measured the same rules. The lines for 0.14.0 to
   benign cases cover home directories inside a project tree and routine
   SSH store writes. The bundled benchmark grows to 130 cases with 67
   expected findings, still zero misses and zero false positives.
+
   ### Fixed
-  
-  - **A setup-script `export` of a token no longer opens the cloud-CLI
+
+   - **A setup-script `export` of a token no longer opens the cloud-CLI
   sequence.** `export HF_TOKEN=...` followed by `hf upload` fired
   `credential-read-then-cloud-api` at critical, the mirror image of the
   `source .env` shape #431 already excused: setting a variable provisions
