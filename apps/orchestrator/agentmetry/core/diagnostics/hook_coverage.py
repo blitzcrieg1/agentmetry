@@ -178,6 +178,39 @@ SURFACES: tuple[Surface, ...] = (
 )
 
 
+@dataclass(frozen=True)
+class Unrecordable:
+    """An agent that runs on developer machines and that no adapter here records."""
+
+    surface: Surface
+    #: The name a developer knows it by, for the doctor line.
+    label: str
+    #: Where support is tracked, so the warning has somewhere to go.
+    tracking: str
+
+
+#: Agents doctor reports as present and unrecordable. Deliberately not in
+#: SURFACES. An `uncovered` surface degrades the heartbeat and makes `hooks
+#: status` exit 1, which tells a fleet that installing will help. For these,
+#: installing cannot help: there is no hook to install. Putting one there would
+#: degrade the beat of every machine that has it, with no remedy, and loop any
+#: remediation script that reruns the install on exit 1. A beat a fleet learns
+#: to ignore is no tamper signal at all. So the gap is said once, by doctor, and
+#: the attestation stays about hooks that can exist.
+#:
+#: When an adapter ships, the agent moves to SURFACES and leaves this list.
+UNRECORDABLE: tuple[Unrecordable, ...] = (
+    # Mistral Vibe keeps its state in ~/.vibe, or wherever VIBE_HOME points
+    # (vibe/utils/vibe_home.py). The name is generic enough that the directory
+    # alone is not the answer: config.toml and vibehistory are what Vibe writes.
+    Unrecordable(
+        Surface("vibe", "VIBE_HOME", ".vibe", (), presence=("config.toml", "vibehistory")),
+        "Mistral Vibe",
+        "https://github.com/blitzcrieg1/agentmetry/issues/555",
+    ),
+)
+
+
 def is_service_profile(home: Path | None = None) -> bool:
     """True when `Path.home()` is a service account's profile, not a person's.
 
@@ -259,6 +292,25 @@ def uncovered(states: dict[str, str] | None = None) -> list[str]:
     """Agents running on this machine whose calls are not being recorded."""
     states = states if states is not None else coverage()
     return sorted(n for n, s in states.items() if s == UNCOVERED)
+
+
+def unrecordable() -> list[Unrecordable]:
+    """Agents on this machine that nothing here can record, re-read from disk.
+
+    Empty under a blind service profile: that profile shows no developer's home,
+    so it cannot say what a developer runs, and `coverage()` already reports the
+    blindness itself.
+    """
+    if profile_blind():
+        return []
+    found = []
+    for agent in UNRECORDABLE:
+        try:
+            if agent.surface.installed():
+                found.append(agent)
+        except OSError:
+            continue
+    return found
 
 
 def unverified(states: dict[str, str] | None = None) -> list[str]:
