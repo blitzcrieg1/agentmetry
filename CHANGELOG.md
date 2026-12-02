@@ -41,27 +41,82 @@ to tell whether two weeks measured the same rules. The lines for 0.14.0 to
 
 ### Security
 
+These came from an automated security scan of this repository on
+2026-12-01 (Mistral Vibe's Sunfire plugin). The fixes landed in #548;
+two of them regressed and were corrected in #553. Three of them change
+what a working setup has to send: the OTel receiver, the WebSocket key
+and the input hash.
+
+- **The OTel receiver requires the API key.** `agentmetry otel` used to
+  accept any POST on loopback. With a key configured, which is the
+  default once the recorder has booted, it now answers 401 unless the
+  request carries `X-API-Key`. Add
+  `OTEL_EXPORTER_OTLP_HEADERS=X-API-Key=<key>` to Claude Code's
+  telemetry settings, using the same key the hooks send
+  (`AGENTMETRY_API_KEY`, else the ingest token in the data directory).
+  `agentmetry otel --print-env` prints that line with the key filled
+  in; the receiver's startup banner prints it with a placeholder, so the
+  key stays out of its logs. Request bodies over 8 MiB, and gzip bodies
+  that expand past 16 MiB, are refused with 413.
+
+- **WebSocket clients must send the key in a header.** `?token=` in the
+  WebSocket URL is no longer accepted while auth is on, because a URL
+  ends up in proxy and shell history. Send `X-API-Key` instead. The
+  dashboard signs in with its session cookie and is not affected. When
+  the Host header carries no port, the dashboard origin check now
+  compares against the port the connection actually arrived on.
+
+- **Secrets are redacted at any depth, under compound names.** Argument
+  keys were redacted only when the whole key matched a fixed list, and
+  the hook checked only the top level. A key whose name contains
+  password, passwd, secret, token, api key, authorization, credential,
+  private key, access key or session key is now redacted wherever it
+  sits, in the hook and in the recorder. The match is by substring, so names such as
+  `max_tokens` are redacted too. The input hash is computed over the
+  redacted arguments, so a call carrying such a key hashes differently
+  from 0.22.0 for the same arguments.
+
 - **Spooled hook events are signed, and unsigned ones are set aside.**
   Hooks sign each row they write to the hook spool with the same key the
   recorder checks (`AGENTMETRY_API_KEY`, else the install's ingest
   token, else its full token), and the recorder replays only rows with a
-  valid signature, so
-  a local user who can write the spool directory cannot add events to
-  the trail through it (#548). A row without a valid signature is moved
-  to `hook-spool.rejected.jsonl` rather than replayed or deleted, and
-  `agentmetry doctor` reports the file. Hooks running a runtime older
-  than this release write unsigned rows, so events spooled during an
-  upgrade land there: upgrade the hooks and the recorder together.
+  valid signature, so a local user who can write the spool directory
+  cannot add events to the trail through it. A row without a valid
+  signature is moved to `hook-spool.rejected.jsonl` rather than replayed
+  or deleted, and `agentmetry doctor` reports the file. Hooks running a
+  runtime older than this release write unsigned rows, so events spooled
+  during an upgrade land there: upgrade the hooks and the recorder
+  together.
 
 - **Tool-policy deny rules see every string a call carries.** A deny or
   ask rule now matches when any command, nested command, patch or path
   in the call matches it, so an extra argument cannot stand in front of
   the real one, and a deny rule that inspects the command blocks a call
-  that carries no string at all (#548). Allow rules are still judged on
-  the call's primary string, so an extra argument cannot satisfy one.
-  The policy also reads `target_file` and `filePath` as paths, as the
-  hook already did, so a config write under either key is caught and an
-  ordinary write is not denied.
+  that carries no string at all. Allow rules are still judged on the
+  call's primary string, so an extra argument cannot satisfy one. The
+  policy also reads `target_file` and `filePath` as paths, as the hook
+  already did, so a config write under either key is caught and an
+  ordinary write is not denied. A manifest rule with no `id` or no
+  `tools` is skipped with a warning instead of loading as a rule that
+  can never match.
+
+- **Client claims are checked before they are recorded.** An ingested
+  `operator.source` outside the known values is recorded as a plain
+  client claim, so a crafted string can no longer choose the provenance
+  label. A client `input_hash` that is not 64 hex characters is
+  recomputed from the arguments instead of being stored as sent.
+
+- **Client-chosen ids no longer grow memory without bound.** Pending
+  approval tracking keeps at most 4096 correlation ids and evicts the
+  oldest, and per-session quota keys are cut to 128 characters.
+
+- **Smaller hardening.** Terminal control sequences are stripped from
+  MCP config and server text in `doctor` and MCP output and from error
+  text the MCP proxy records. Restricted-tool names fold dots and
+  whitespace as well as case, `_` and `-`. The ingest token's temporary
+  file is made owner-only before it is renamed into place (outside
+  Windows), and a failure to restrict the token's permissions is logged
+  rather than ignored. The demo dashboard binds 127.0.0.1 explicitly.
 
 ## [0.22.0] - 2026-11-30
 
