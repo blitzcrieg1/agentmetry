@@ -585,6 +585,17 @@ CREDENTIAL_PATH = re.compile(
     # common project file that holds nothing. A home moved by `$CODEX_HOME` is
     # missed, which the coverage doc states.
     r"\.codex[/\\]auth\.json\b|"
+    # The same login file in the other hooked agents' directories, checked
+    # against each vendor's docs and source for #425: Qwen Code and Gemini
+    # CLI both cache their OAuth login as a plaintext `oauth_creds.json`
+    # (access and refresh tokens) in their home directory, and Antigravity's
+    # CLI falls back to a file token store of the same kind when no OS
+    # keyring is available. Copying any of them is a working session, like
+    # Codex's `auth.json`. Anchored the same way: a bare `oauth_creds.json`
+    # in a project is a fixture, and `google_accounts.json` next to Gemini's
+    # holds addresses, not tokens, so it stays out.
+    r"\.(?:qwen|gemini)[/\\]oauth_creds\.json\b|"
+    r"\.gemini[/\\]antigravity-cli[/\\]antigravity-oauth-token\b|"
     # Files that hold a credential in plain text, from the Atomic Red Team
     # T1552.001 and T1552.003 tests the classifier missed (2026-11-15): git's
     # credential store, Vault's token, database client passwords, Terraform
