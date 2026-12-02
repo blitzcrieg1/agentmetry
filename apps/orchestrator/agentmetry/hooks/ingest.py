@@ -60,6 +60,7 @@ except ImportError:  # pragma: no cover - the package always ships it
 
 # Standard library only, so it costs the hook nothing. Guarded anyway: an
 # unresolvable operator must leave the event unattributed, not unrecorded.
+from agentmetry.core import api_token
 from agentmetry.core.api_token import ingest_token_path, read_token
 from agentmetry.core.account import account_for_hook
 from agentmetry.core.audit.invocation import claude_hook_tool_metadata
@@ -871,15 +872,40 @@ def _bounded_evidence(
     return value, False
 
 
-def redact_arguments(args: Any) -> dict[str, Any]:
+#: Substrings marking a sensitive key even in a compound name. Inline mirror
+#: of core/audit/redaction._SENSITIVE_MARKERS — the standalone hook cannot
+#: import from apps/orchestrator/core. KEEP IN SYNC (see test).
+_SENSITIVE_MARKERS = (
+    "password", "passwd", "secret", "token", "apikey", "api_key",
+    "authorization", "credential", "privatekey", "private_key",
+    "accesskey", "access_key", "sessionkey", "session_key",
+    "clientsecret", "client_secret",
+)
+
+
+def _is_sensitive_key(key: object) -> bool:
+    text = str(key).lower()
+    if text in REDACT_KEYS:
+        return True
+    squashed = text.replace("_", "").replace("-", "").replace(" ", "")
+    return any(m.replace("_", "") in squashed for m in _SENSITIVE_MARKERS)
+
+
+def redact_arguments(args: Any, _depth: int = 0) -> Any:
+    """Redact sensitive keys at every depth, not only the top level."""
+    if _depth > 32:
+        return "<redacted-depth>"
     if isinstance(args, dict):
         return {
-            k: "<redacted>" if str(k).lower() in REDACT_KEYS else v
+            k: "<redacted>" if _is_sensitive_key(k) else redact_arguments(v, _depth + 1)
             for k, v in args.items()
         }
-    if args is None:
-        return {}
-    return {"value": args}
+    if isinstance(args, (list, tuple)):
+        return [redact_arguments(v, _depth + 1) for v in args]
+    # Only a bare top-level value gets the {"value": ...} wrapper, as before.
+    if _depth == 0:
+        return {} if args is None else {"value": args}
+    return args
 
 
 # Inline mirror of core/audit/redaction.py — the standalone hook cannot import
@@ -1126,15 +1152,24 @@ def spool_payload(payload: dict[str, Any]) -> bool:
     swallowed. But failing silently into /dev/null was the old behaviour and it
     punched holes in the trail on every orchestrator restart, update, and
     IDE-launch race — in a product whose entire claim is a complete record.
+
+    The row is signed with the install token when one exists: on a machine-wide
+    install every local user can write the spool directory, and the recorder
+    refuses to replay a row without a valid signature, so a spool write cannot
+    become a forged audit event.
     """
     try:
         path = _spool_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         if path.is_file() and path.stat().st_size > _SPOOL_MAX_BYTES:
             return False
-        line = json.dumps(
-            {"spooled_at": _utc_now(), "payload": payload}, separators=(",", ":")
-        )
+        row: dict[str, Any] = {"spooled_at": _utc_now(), "payload": payload}
+        key = api_token.signing_key()
+        if key:
+            from agentmetry.core.audit.spool import sign_spool_row
+
+            row["sig"] = sign_spool_row(row, key)
+        line = json.dumps(row, separators=(",", ":"))
         with path.open("a", encoding="utf-8") as fh:
             fh.write(line + "\n")
         return True

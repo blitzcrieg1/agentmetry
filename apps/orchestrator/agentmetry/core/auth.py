@@ -48,13 +48,14 @@ DASHBOARD_DEV_ORIGINS = (
 )
 
 
-def dashboard_origin_allowed(origin: str, host: str) -> bool:
+def dashboard_origin_allowed(origin: str, host: str, server_port: int | None = None) -> bool:
     """May a page at `origin` use the session cookie on a request to `host`?
 
     Yes for the dev server, and for a loopback page on the port this request
     arrived on, which is the recorder serving its own dashboard. When the
-    request's Host carries no port (port 80, or a test client) only the
-    hostname can be checked.
+    request's Host carries no port, the actual socket port from the ASGI
+    scope is used instead: without it, any loopback origin would be accepted
+    on port 80 or behind a port-less proxy.
     """
     if origin in DASHBOARD_DEV_ORIGINS:
         return True
@@ -62,7 +63,12 @@ def dashboard_origin_allowed(origin: str, host: str) -> bool:
     if page.hostname not in _LOOPBACK:
         return False
     served = urlparse(f"//{host}")
-    return served.port is None or page.port == served.port
+    actual = served.port or server_port
+    if actual is None or actual == 80:
+        # No port anywhere to compare against (test client, port-80 proxy):
+        # the origin hostname is already verified loopback.
+        return True
+    return page.port == actual
 
 
 def auth_is_disabled() -> bool:
@@ -159,17 +165,26 @@ async def require_ingest_key(
 
 
 def verify_ws_token(query_token: str | None, request: Request) -> bool:
-    """Authenticate a WebSocket: token in the query or headers, or a dashboard session."""
+    """Authenticate a WebSocket: API key in a header, or a dashboard session.
+
+    The query string is deliberately not accepted when auth is on: a token in
+    a URL lands in proxy and shell history logs. (The dashboard authenticates
+    with its session cookie, so nothing shipped uses the query form.)
+    """
     if getattr(request.state, "principal", None) is not None:
         return True
     key = effective_key()
     if not key:
         return True
-    token = query_token or request.headers.get("X-API-Key") or _presented_token(request, None)
+    token = request.headers.get("X-API-Key") or _presented_token(request, None)
     if _token_matches(token, key):
         return True
     if sessions.operator(request.cookies.get(SESSION_COOKIE)) is None:
         return False
     # A cookie rides along on any WebSocket the browser opens, so the page
     # opening it must be one of ours: the dashboard's own origin, or dev.
-    return dashboard_origin_allowed(request.headers.get("origin", ""), request.headers.get("host", ""))
+    server = request.scope.get("server") or (None, None)
+    server_port = server[1] if isinstance(server[1], int) else None
+    return dashboard_origin_allowed(
+        request.headers.get("origin", ""), request.headers.get("host", ""), server_port
+    )
