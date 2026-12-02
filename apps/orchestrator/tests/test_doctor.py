@@ -498,3 +498,35 @@ def test_a_healthy_destination_is_ok(monkeypatch):
 def test_no_reachable_recorder_means_no_forwarding_line(monkeypatch):
     report = _forwarding_report(monkeypatch, {"webhook": {"failing_since": 1.0}}, reachable=False)
     assert "forwarding" not in {f.code for f in report.findings}
+
+
+# --- an agent on the machine that no adapter records (#555) -------------------
+
+
+def test_doctor_names_an_agent_it_cannot_record(tmp_path: Path, monkeypatch):
+    """Mistral Vibe ran on the dogfood machine with nothing recorded and no
+    doctor line saying so. The warning says the install cannot fix it, so
+    nobody runs `hooks install` expecting it to."""
+    from agentmetry.core.diagnostics import hook_coverage
+    from agentmetry.core.diagnostics.doctor import report_payload
+
+    vibe = next(a for a in hook_coverage.UNRECORDABLE if a.surface.name == "vibe")
+    monkeypatch.setattr(hook_coverage, "unrecordable", lambda: [vibe])
+    report = run_doctor(vault_path=tmp_path / "no-such-vault")
+    found = [f for f in report.findings if f.code == "hooks_unrecordable"]
+    assert len(found) == 1 and found[0].severity == "warn"
+    assert "Mistral Vibe" in found[0].message
+    assert "cannot fix" in found[0].message
+    assert "/issues/555" in found[0].message
+    payload = report_payload(report)
+    assert payload["hooks_unrecordable"] == ["vibe"]
+    assert "vibe" not in payload["hooks"], "hooks keeps the vocabulary an install can fix"
+
+
+def test_doctor_says_nothing_when_no_unrecordable_agent_is_present(tmp_path: Path, monkeypatch):
+    from agentmetry.core.diagnostics import hook_coverage
+
+    monkeypatch.setattr(hook_coverage, "unrecordable", lambda: [])
+    report = run_doctor(vault_path=tmp_path / "no-such-vault")
+    assert not [f for f in report.findings if f.code == "hooks_unrecordable"]
+    assert report.hooks_unrecordable == []

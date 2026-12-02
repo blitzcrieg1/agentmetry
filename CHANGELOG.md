@@ -39,7 +39,17 @@ to tell whether two weeks measured the same rules. The lines for 0.14.0 to
   SSH store writes. The bundled benchmark grows to 130 cases with 67
   expected findings, still zero misses and zero false positives.
 
-### Fixed
+- **``doctor`` names Mistral Vibe when it is installed and unrecorded.**
+  Agentmetry has no Vibe adapter, and nothing said so: Vibe ran on a
+    machine with the recorder installed and the trail held no event from
+      it. ``doctor`` now warns when it finds Vibe's state (`~/.vibe`, or
+        `VIBE_HOME`), says ``hooks install`` cannot fix it, and links #555.
+          ``doctor --json`` lists it under the new ``hooks_unrecordable`` key.
+            Vibe is kept out of the heartbeat's ``hook_coverage`` and out of
+              ``hooks status``, since an ``uncovered`` agent there tells a fleet that
+                installing hooks will help, and for Vibe it cannot.
+                
+                ### Fixed
 
 - **A setup-script `export` of a token no longer opens the cloud-CLI
   sequence.** `export HF_TOKEN=...` followed by `hf upload` fired
