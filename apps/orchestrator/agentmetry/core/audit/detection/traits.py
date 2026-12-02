@@ -1333,7 +1333,7 @@ ENV_LOAD = re.compile(
 # #551). A value built by command substitution is likewise not a plain
 # assignment (it runs a command, usually a read).
 _ENV_ASSIGNMENT = (
-    r"[A-za-_][A-za-_0-9_]*=(?:"\"^"$`]*"|'[^']*'|[^\s;&|\"'$`]+)"
+    r"[A-Za-z_][A-Za-z0-9_]*=(?:\"[^\"$`]*\"|'[^']*'|[^\s;&|\"'$`]+)"
 )
 ENV_SET = re.compile(
     r"^\s*(?:export\s+)?" + _ENV_ASSIGNMENT + r"(?:\s+" + _ENV_ASSIGNMENT + r")*\s*$"
