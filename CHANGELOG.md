@@ -52,7 +52,7 @@ to tell whether two weeks measured the same rules. The lines for 0.14.0 to
 ### Fixed
 
 - **A setup-script `export` of a token no longer opens the cloud-CLI
-    sequence.** `export HF_TOKEN=...` followed by `hf upload` fired
+  sequence.** `export HF_TOKEN=...` followed by `hf upload` fired
   `credential-read-then-cloud-api` at critical, the mirror image of the
   `source .env` shape #431 already excused: setting a variable provisions
   the shell for the provider's own CLI, so a command that only assigns
@@ -121,7 +121,7 @@ and the input hash.
   ask rule now matches when any command, nested command, patch or path
   in the call matches it, so an extra argument cannot stand in front of
   the real one, and a deny rule that inspects the command blocks a call
-  that carries no string at all. Allow rules are still judged on the
+  that carries no string at all (#548). Allow rules are still judged on the
   call's primary string, so an extra argument cannot satisfy one. The
   policy also reads `target_file` and `filePath` as paths, as the hook
   already did, so a config write under either key is caught and an
