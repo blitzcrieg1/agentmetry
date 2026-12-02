@@ -931,12 +931,13 @@ cases:
       not the sequence.
   - name: token variable copied, then sent to a collector
       session: attack_token_variable_copy_then_send.jsonl
-          expect: [credential-exfil]
-              note: >
-                    #431, review round 2 of #551. `export X=$HF_TOKEN` copies a token that
-                          is already in the shell -- a read, not provisioning -- and the later
-                                send names the copy. The pair must fire credential-exfil; the label
-                                      `credential_env_load` must not apply to the copy.
+        expect: [credential-exfil]
+          note: >
+                #431, review round 2 of #551. `export X=$HF_TOKEN` copies a token that
+                    is already in the shell -- a read, not provisioning -- and the later
+                        send names the copy. The pair must fire credential-exfil; the label
+                            `credential_env_load` must not apply to the copy.
+
   - name: literal Hugging Face token sent to a foreign host
     session: attack_hf_token_literal_to_foreign_host.jsonl
     expect: [credential-exfil, hf-token-exposed-in-command]
