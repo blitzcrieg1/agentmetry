@@ -152,17 +152,17 @@ CI is `.github/workflows/ci.yml`. The test matrix is `ubuntu-latest`, `windows-l
 These are the numbers from commands, not from a slide.
 
 ```
-  cases            135 (67 attack, 68 benign)
+  cases            136 (68 attack, 68 benign)
   rules covered    22
-  expected firings 70
-  detected         70
+  expected firings 71
+  detected         71
   missed           0
   false positives  0
 ```
 
 Run `agentmetry benchmark` to check these expectations. The corpus covers all 22 published rules and one experimental rule. The Sigma pack ships 31 rules.
 
-3406 tests collected (`pytest --collect-only -q` from `apps/orchestrator`). CI fails the coverage job under 78%.
+3410 tests collected (`pytest --collect-only -q` from `apps/orchestrator`). CI fails the coverage job under 78%.
 
 The corpus and the expectations live in [`apps/orchestrator/agentmetry/core/audit/detection/corpus/`](apps/orchestrator/agentmetry/core/audit/detection/corpus/).
 
