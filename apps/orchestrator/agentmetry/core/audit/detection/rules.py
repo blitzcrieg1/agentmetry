@@ -808,7 +808,7 @@ def _is_delete(event: dict[str, Any]) -> bool:
     method = _norm_tool(_tool_qualified(event).rsplit(".", 1)[-1])
     if method in _DELETE_METHODS:
         return True
-    if _is_delete_command(_command_words(event)):
+    if _is_delete_command(_command_words(event), _command(event)):
         return True
     return _has_trait(event, "delete_cmd")
 
