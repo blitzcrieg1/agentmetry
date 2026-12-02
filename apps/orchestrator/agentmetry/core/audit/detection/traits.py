@@ -1326,14 +1326,14 @@ ENV_LOAD = re.compile(
 # nothing and sends nothing, so -- like an env load -- it earns the same
 # `credential_env_load` label and does not open the cloud-CLI sequence. The
 # match is the whole command: any verb, pipe or chain disqualifies it, and a
-# value built by command substitution is not a plain assignment (it runs a
-# command, usually a read, which is a different shape and keeps its traits).
+# value that is not a literal is not a plain assignment. A bare reference
+# (`$NAME`, `${NAME}`) copies a token that is already in the shell, under a
+# name the later send does not reveal -- that is a read, not provisioning, so
+# it keeps its traits and the later send still fires (review round 2 of
+# #551). A value built by command substitution is likewise not a plain
+# assignment (it runs a command, usually a read).
 _ENV_ASSIGNMENT = (
-    r"[A-Za-z_][A-Za-z0-9_]*=(?:\"[^\"$`]*\"|'[^']*'"
-    # A `${...}` expansion is only a plain reference when it names one
-    # variable (`${NAME}`); `${U:-$(cat ...)}` runs a command inside the
-    # expansion, which is a read, not an assignment (review of #551).
-    r"|\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\}|[^\s;&|\"'$`]+)"
+    r"[A-za-_][A-za-_0-9_]*=(?:"\"^"$`]*"|'[^']*'|[^\s;&|\"'$`]+)"
 )
 ENV_SET = re.compile(
     r"^\s*(?:export\s+)?" + _ENV_ASSIGNMENT + r"(?:\s+" + _ENV_ASSIGNMENT + r")*\s*$"
