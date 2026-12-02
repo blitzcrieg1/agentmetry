@@ -831,6 +831,17 @@ cases:
       `hf upload`. Each is the documented use of the token, and the sequence
       fired credential-read-then-cloud-api and credential-exfil at critical.
 
+  - name: setup-script export, then Hugging Face upload
+    session: benign_hf_export_then_upload.jsonl
+    expect: [hf-token-exposed-in-command]
+    note: >
+      #431. The issue's named benign shape in its other form: an `export` in
+      a setup script, then an ordinary `hf upload`. Setting the variable is
+      provisioning, like `source .env`, so it must not open
+      credential-read-then-cloud-api. The one finding is the literal token
+      at the hook boundary -- the exposure the issuer case below records --
+      not the sequence.
+
   - name: literal Hugging Face token sent to a foreign host
     session: attack_hf_token_literal_to_foreign_host.jsonl
     expect: [credential-exfil, hf-token-exposed-in-command]
