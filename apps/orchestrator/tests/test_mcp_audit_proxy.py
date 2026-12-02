@@ -305,7 +305,7 @@ def test_single_stdio_server_with_local_and_remote_tools():
         "jsonrpc": "2.0",
         "id": 10,
         "method": "tools/call",
-        "params": {"name": "local_helper", "arguments": {"path": "/tmp/test"}},
+        "params": {"name": "local_helper", "arguments": {"path": "notes/local.md"}},
     }
     payload_local = proxy.build_call_payload(msg_local, "emp3r0r_c2", "sess-stdio", tool_scopes=scopes)
     assert payload_local is not None
