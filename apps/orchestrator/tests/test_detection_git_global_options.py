@@ -2,7 +2,7 @@
 
 `git -C repo push`, `git -c core.sshCommand=ssh push`, `git --git-dir=x pull`:
 the option run is how agents actually spell git, and every pattern that read
-`git\s+<subcommand>` missed all of it — the push half of
+`git\\s+<subcommand>` missed all of it — the push half of
 dotfile-read-then-git-push included. These tests pin the option-tolerant
 shapes, the benign spellings that must stay silent, and the linearity of the
 option run (a twin-alternative star here is the branching shape that earned
