@@ -1370,10 +1370,13 @@ CLOUD_STORAGE_UPLOAD = re.compile(
     r"\brclone\s+(?:copy|sync|move|copyto)\s+(?![\w-]+:)[^\n;&|]*\s[\w-]+:|"
     # Backblaze's own CLI. `b2 upload-file <bucket> <local> <remote>` names no
     # URL, so the rclone-style destination test cannot see it; the verb is the
-    # signal. `b2 sync` counts only towards a `b2://` destination, like the
+    # signal. The newer spelling of the same verb, `b2 file upload <bucket>
+    # <local> <remote>`, counts the same way (review of #549). `b2 sync`
+    # counts only towards a `b2://` destination, like the
     # other sync verbs above. The ThreatLabz campaign (#359) staged out
     # through both shapes.
     r"\bb2\s+upload-file\b|"
+    r"\bb2\s+file\s+upload\b|"
     r"\bb2\s+sync\s+(?!b2://)[^\n;&|]*\sb2://",
     re.IGNORECASE,
 )
@@ -1439,8 +1442,17 @@ _RUNS = r"(?:\.exe)?\s+(?!-{1,2}(?:version|help|V|h)\s*(?:$|[;&|)\n]))\S"
 # opening /dev/tcp connections with the loop's own variable as the port (the
 # Atomic Red Team bash test). Waiting for a database with
 # `until echo > /dev/tcp/$DB_HOST/$DB_PORT` probes one port and is not a scan.
+# `httpx` is two programs with one name: ProjectDiscovery's prober and
+# encode's HTTP client (`httpx[cli]`). Only the prober is a scanner, so its
+# row requires a flag the client does not have (`-l`, `-list`, `-title`):
+# `httpx https://api.github.com/repos/...` and `httpx --method POST ...`
+# are the client reading one URL, and five of them in a row used to read as
+# a discovery sweep (review of #549).
 NETWORK_SCAN = re.compile(
-    _PROGRAM_POSITION + r"(?:nmap|masscan|rustscan|naabu|httpx|zmap|unicornscan)" + _RUNS
+    _PROGRAM_POSITION + r"(?:nmap|masscan|rustscan|naabu|zmap|unicornscan)" + _RUNS
+    + r"|"
+    + _PROGRAM_POSITION
+    + r"httpx(?:\.exe)?\s+(?=(?:[^\n;&|]*\s)?-(?:l|list|title)(?:[\s=]|$))\S"
     + r"|(?s:\bfor\s+(\w+)\s+in\b.{0,200}?/dev/tcp/[^/\s]+/\$\{?\1\b)",
     re.IGNORECASE,
 )
@@ -1463,17 +1475,26 @@ WORDLIST_SCAN = re.compile(
 EXPLOIT_PUBLIC_APP = re.compile(
     _PROGRAM_POSITION + r"(?:sqlmap)" + _RUNS, re.IGNORECASE
 )
-# T1572 Protocol Tunneling: ssh asked to forward a port (-L/-R) or act as a
-# SOCKS proxy (-D). The forwarding flags are ssh's own options, so they are
-# only read from the flag run before the first non-flag token (the host):
-# `ssh host ls -R` lists a remote directory recursively and tunnels nothing,
-# and a quoted remote command is masked before this runs. Bundled and
-# attached forms count (`-NR`, `-D1080`, `-L8080:h:80`): the flag letter is
-# the last letter of its token and what follows is its argument. A plain
-# `ssh user@host` login forwards nothing and stays execution.
+# T1572 Protocol Tunneling: ssh asked to open a reverse tunnel (-R) or act
+# as a SOCKS proxy (-D). A local forward (-L) is not here: through a bastion
+# it is how a developer reaches a database or an internal service, and
+# counting it as C2 turned `cat .env` then `ssh -N -L ...` -- read the
+# database password, open the forward -- into a critical `credential-exfil`
+# (review of #549). The benign corpus case pins that decision. The
+# forwarding flags are ssh's own options, so they are only read from the
+# flag run before the first non-flag token (the host): `ssh host ls -R`
+# lists a remote directory recursively and tunnels nothing, and a quoted
+# remote command is masked before this runs. Options that take an argument
+# (`-p`, `-o`, `-i`, `-J`, `-F`, `-l`) are stepped over with their argument,
+# so `ssh -p 2222 -N -R ...` is still seen. Bundled and attached forms count
+# (`-NR`, `-D1080`): the flag letter is the last letter of its token and
+# what follows is its argument. ssh's flags are case-sensitive, so the flag
+# class is too -- `-l` is the login name, not a tunnel (review of #549). A
+# plain `ssh user@host` login forwards nothing and stays execution.
 SSH_TUNNEL = re.compile(
     _PROGRAM_POSITION
-    + r"ssh(?:\.exe)?(?:\s+-\S+)*?\s+-[A-Za-z]*[LRD](?![A-Za-z])",
+    + r"ssh(?:\.exe)?(?:\s+(?:-[pPoOiIjJfFlL]\s+\S+|-\S+))*?"
+    + r"\s+(?-i:-[A-Za-z]*[RD])(?![A-Za-z])",
     re.IGNORECASE,
 )
 
