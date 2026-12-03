@@ -51,11 +51,16 @@ a bridge -- on the operator's own machines, where it was a choice; on a
 company laptop it is a data-handling problem before it is an attack. A
 loopback endpoint is not reported: a local model server keeps the data on
 this machine, which is the ordinary configuration this module does not flag.
+An endpoint the operator approved (`AGENTMETRY_APPROVED_MODEL_HOSTS`) is
+not reported either, and neither is a Codex provider entry that the
+configuration's `model_provider` does not select: the finding is for
+endpoints that carry sessions without anybody having chosen them.
 """
 
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -179,7 +184,39 @@ def _load(path: Path, posture: Posture, *, kind: str = "json") -> dict[str, Any]
 #: The vendor's own API host for each agent. A configured base URL naming any
 #: other host sends the session there instead.
 _VENDOR_HOSTS = {"claude": "api.anthropic.com", "codex": "api.openai.com"}
-_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _is_loopback(host: str) -> bool:
+    """Loopback by address, not by a fixed list: 127.0.0.2 is loopback too."""
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _approved_model_hosts() -> list[str]:
+    """Hosts the operator has approved as model endpoints, if any.
+
+    `AGENTMETRY_APPROVED_MODEL_HOSTS` is a comma-separated list of hosts; an
+    entry starting with `*.` approves every host under that suffix. A company
+    that routes its agents through Azure OpenAI or its own gateway lists
+    those hosts here and the endpoint check stays quiet for them (review of
+    #549) -- the finding is for endpoints nobody chose on purpose.
+    """
+    raw = os.environ.get("AGENTMETRY_APPROVED_MODEL_HOSTS", "")
+    return [h.strip().lower() for h in raw.split(",") if h.strip()]
+
+
+def _is_approved(host: str) -> bool:
+    for entry in _approved_model_hosts():
+        if entry.startswith("*."):
+            if host.endswith(entry[1:]):
+                return True
+        elif host == entry:
+            return True
+    return False
 
 
 def _foreign_endpoint(value: Any, agent: str) -> str | None:
@@ -187,7 +224,9 @@ def _foreign_endpoint(value: Any, agent: str) -> str | None:
 
     Returns the host only, never the URL: a base URL can embed a key or a
     tenant path, and neither belongs in a finding. Loopback is not foreign --
-    a local model server keeps prompts and file contents on this machine.
+    a local model server keeps prompts and file contents on this machine --
+    and neither is a host the operator approved (see
+    `_approved_model_hosts`).
     """
     if not isinstance(value, str) or not value.strip():
         return None
@@ -198,7 +237,7 @@ def _foreign_endpoint(value: Any, agent: str) -> str | None:
     if not host:
         return None
     host = host.lower()
-    if host == _VENDOR_HOSTS[agent] or host in _LOOPBACK_HOSTS:
+    if host == _VENDOR_HOSTS[agent] or _is_loopback(host) or _is_approved(host):
         return None
     return host
 
@@ -330,8 +369,15 @@ def _check_codex_doc(posture: Posture, scope: str, doc: dict[str, Any]) -> None:
             "prompt, file read and tool result goes to whoever operates it",
         ))
     providers = doc.get("model_providers") if isinstance(doc.get("model_providers"), dict) else {}
+    selected = doc.get("model_provider")
     for name, provider in providers.items():
         if not isinstance(provider, dict):
+            continue
+        # Only the provider `model_provider` selects can send a session
+        # anywhere. An unselected entry is a dormant definition, and flagging
+        # it on every run gives the operator a HIGH they cannot act on
+        # (review of #549).
+        if name != selected:
             continue
         host = _foreign_endpoint(provider.get("base_url"), "codex")
         if host:
