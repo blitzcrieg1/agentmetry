@@ -570,10 +570,23 @@ def is_delete_command(written: str, raw: str | None = None) -> bool:
 # share one alternative on purpose (as twins under IGNORECASE they are the
 # same shape twice, and twin alternatives inside a star are the branching
 # that made a #55 pattern a ReDoS), and no iteration ends in whitespace, so
-# the star has exactly one way to consume any run of options.
+# the star has exactly one way to consume any run of options. The list is
+# open for long options: any `--name` or `--name=value` runs, and the few
+# long options that take a separate value (`--namespace`, `--exec-path`,
+# `--config-env`, `--html-path`, `--man-path`, `--info-path`) take one too.
+# The generic branch refuses, by negative lookahead, every prefix a
+# specific alternative already owns, so it can never re-split a run. One
+# shape stays out of reach on purpose: a value quoted with spaces
+# (`-c "http.extraHeader=Authorization: Bearer x"`, `-C "my repo"`).
+# classify_command blanks quoted values before these patterns run, so the
+# option run never sees the quoted text; covering that shape needs a
+# pipeline change, not a wider regex, and is left as a known boundary.
 _GIT_GLOBAL_OPTIONS = (
     r"(?:\s+(?:-[Cc]\s+\S+|--git-dir(?:=\S+|\s+\S+)"
-    r"|--work-tree(?:=\S+|\s+\S+)|--no-pager|-P))*"
+    r"|--work-tree(?:=\S+|\s+\S+)"
+    r"|--(?:namespace|exec-path|config-env|html-path|man-path|info-path)(?:=\S+|\s+\S+)"
+    r"|--(?!git-dir\b|work-tree\b|namespace\b|exec-path\b|config-env\b|html-path\b|man-path\b|info-path\b|no-pager\b)[\w-]+(?:=\S+)?"
+    r"|--no-pager|-P))*"
 )
 
 # Content an outsider can author (gh issues/PRs, git fetch) — ADI provenance.
