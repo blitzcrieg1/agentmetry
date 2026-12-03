@@ -588,7 +588,15 @@ CLOUD_API = re.compile(
     # (`sudo`, `env`, a runner like `uvx`, an assignment), because a file
     # *named* `hf` is an argument like any other: `cp hf output.txt` copied a
     # file, and the any-whitespace anchor read it as the CLI (#329, shape 1).
-    r"(?:^|[;&|(\n`])\s*(?:(?:sudo|time|nice|nohup|env|xargs|uvx|pipx|command|exec)\s+|"
+        # A wrapper's own flags and arguments do not change the command either:
+    # `sudo -E`, `timeout 60`, a two-word runner (`uv run`, `poetry run`,
+    # `pipx run`) and a shell keyword (`if`, `then`, `do`, `!`) all still
+    # leave `hf` as the command word (review of #550).
+    r"(?:^|[;&|(\n`])\s*(?:
+    r"(?:if|then|do|!)\s+|"
+    r"(?:uv|poetry|pipx)\s+run\s+|"
+    r"(?:sudo|time|nice|nohup|env|xargs|uvx|pipx|command|exec|timeout)"
+    r"(?:\s+(?:-\S+|\d+|[A-Za-z_]\w*=\S+))*\s+|"
     r"[A-Za-z_]\w*=\S+\s+)*(?:hf|huggingface-cli)(?=\s+[a-z])|"
     r"\baliyun\b|\btencentcloud\b|\bbce\b|\bossutil\b|\bcoscmd\b",
     re.IGNORECASE,
@@ -2079,6 +2087,25 @@ _COMMAND_SEPARATORS = re.compile(r"[\n;&]")
 _SED_DROPS_VALUE = re.compile(r"s/=.*//")
 
 
+def _grep_pattern_stops_at_name(pattern: str) -> bool:
+    """Does a `grep -o` pattern print only the name and the `=`?
+
+    The match ends at the pattern's final `=`, so anything before it that can
+    itself match `=` lets the match run on into the value: `grep -oE
+    '^[A-Z_]+=.*='` prints the whole value for a base64 secret with padding
+    (#329). A pattern is names-only only when nothing before that final `=`
+    can match one: no `.`, no `\\S`, no negated class.
+    """
+    tail = pattern.rstrip(")$")
+    if not tail.endswith("="):
+        return False
+    before = tail[:-1]
+    if r"\S" in before:
+        return False
+    unescaped = re.sub(r"\\.", "", before)
+    return "." not in unescaped and "[^" not in unescaped
+
+
 def _names_only_stage(stage: str) -> bool:
     """Is this pipeline stage `cut -d= -f1` or `awk -F= '{print $1}'`?"""
     words = stage.strip()
@@ -2107,7 +2134,9 @@ def _names_only_stage(stage: str) -> bool:
             patterns = [
                 stage[s:e].strip("'\"") for s, e in _pattern_spans(stage, verb, rest)
             ]
-            return bool(patterns) and all(p.rstrip(")$").endswith("=") for p in patterns)
+                        return bool(patterns) and all(
+                _grep_pattern_stops_at_name(p) for p in patterns
+                        )
     return False
 
 
