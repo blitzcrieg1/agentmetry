@@ -592,7 +592,7 @@ CLOUD_API = re.compile(
     # `sudo -E`, `timeout 60`, a two-word runner (`uv run`, `poetry run`,
     # `pipx run`) and a shell keyword (`if`, `then`, `do`, `!`) all still
     # leave `hf` as the command word (review of #550).
-    r"(?:^|[;&|(\n`])\s*(?:
+    r"(?:^|[;&|(\n`])\s*(?:"
     r"(?:if|then|do|!)\s+|"
     r"(?:uv|poetry|pipx)\s+run\s+|"
     r"(?:sudo|time|nice|nohup|env|xargs|uvx|pipx|command|exec|timeout)"
