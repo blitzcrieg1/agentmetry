@@ -89,6 +89,28 @@ to tell whether two weeks measured the same rules. The lines for 0.14.0 to
 
 ### Fixed
 
+- **Git's global options no longer hide the subcommand (#562).** The
+  patterns that read `git <subcommand>` wanted the subcommand straight
+  after the verb, so `git -C data push <url> HEAD:main`,
+  `git -c core.sshCommand=ssh push <url> HEAD:main` and
+  `git -C repo push origin main` after a credential read fired nothing,
+  while the plain spelling fired `dotfile-read-then-git-push`. The push,
+  fetch/pull/clone, show, merge and `add` patterns now share one option
+  run (with `-C`/`-c` taking their value, `--git-dir` and `--work-tree`
+  in either spelling, `--no-pager`, `-P`, any other long option with or
+  without an `=` value, and the long options that take a separate value),
+  built from alternatives that cannot start where another starts, so the
+  run stays linear on adversarial input. Nine corpus cases pin it: the
+  three missed pushes, an option-spelled pull, a `--paginate` push and a
+  `--config-env` push fire their rules; an everyday option run, a
+  generic-option everyday run and an option-spelled push with no
+  credential read before it stay silent. The bundled benchmark grows to
+  154 cases with 80 expected findings, still zero misses and zero false
+  positives. One shape stays a known gap: a value quoted with spaces
+  (`-c "http.extraHeader=Authorization: Bearer x"`, `-C "my repo"`) is
+  blanked by the recorder's masking before classification, so the option
+  run never sees the quoted text, and covering it needs a pipeline
+  change rather than a wider regex.
 - **A base64 decode flag inside a cluster earns T1140 (#55).** The decode
   pattern read `-d` only as a token of its own, so `base64 -di payload.b64`
   (decode plus ignore-garbage) and `-id` collapsed into T1059.004 even
@@ -97,7 +119,6 @@ to tell whether two weeks measured the same rules. The lines for 0.14.0 to
   `base64 --ignore-garbage -d` maps too. The encoding forms carry no d:
   `base64 -w0 file` and `base64 --wrap=0 file` stay execution, as does a
   bare operand.
-
 - **The #329 false-positive shapes hold in their other spellings.** A file
   named `hf` copied by `cp` was read as the Hugging Face CLI; the trait is
   anchored to the start of a stage, past wrappers like `sudo` and `uvx`.
