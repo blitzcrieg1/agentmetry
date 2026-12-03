@@ -55,8 +55,24 @@ cases:
     session: attack_dotfile_then_git_push_dash_c_repo.jsonl
     expect: [dotfile-read-then-git-push]
     note: >
-      #562: `git -C repo push origin main` — no URL, no exotic option, just
+      #562: `git -C repo push origin main`, no URL, no exotic option, just
       the directory switch, and the rule stayed silent.
+
+  - name: dotfile read then git push past a generic long option
+    session: attack_dotfile_then_git_push_generic_option.jsonl
+    expect: [dotfile-read-then-git-push]
+    note: >
+      #562 (review): `--paginate` is not in the closed list, so the same
+      push went missing again. The option run is now open for long options.
+
+  - name: dotfile read then git push past --config-env
+    session: attack_dotfile_then_git_push_config_env.jsonl
+    expect: [dotfile-read-then-git-push]
+    note: >
+      #562 (review): `--config-env=http.extraHeader=H` hides the push
+      behind a long option with an `=` value, and the separate-value
+      spelling needs the option named, so the value-taking long options
+      are listed explicitly.
 
   - name: outside content pulled past a global option, then a network action
     session: attack_untrusted_pull_global_options.jsonl
@@ -378,9 +394,18 @@ cases:
     expect: []
     benign: true
     note: >
-      #562 twin: the option run on subcommands that exfiltrate nothing —
+      #562 twin: the option run on subcommands that exfiltrate nothing,
       `git -C repo status`, a `-c user.name` commit, a `--no-pager` log.
       Recognising options must not turn routine git into traits.
+
+  - name: everyday git spelled with generic long options
+    session: benign_git_generic_options_everyday.jsonl
+    expect: []
+    benign: true
+    note: >
+      #562 twin: `--bare`, `--paginate` and `--no-optional-locks` on
+      subcommands that exfiltrate nothing. An open option list must not
+      turn routine git into traits.
 
   - name: push past a -C directory, nothing read before it
     session: benign_git_global_options_push.jsonl
