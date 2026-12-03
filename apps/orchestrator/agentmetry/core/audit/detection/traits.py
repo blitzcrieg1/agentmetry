@@ -588,7 +588,7 @@ CLOUD_API = re.compile(
     # (`sudo`, `env`, a runner like `uvx`, an assignment), because a file
     # *named* `hf` is an argument like any other: `cp hf output.txt` copied a
     # file, and the any-whitespace anchor read it as the CLI (#329, shape 1).
-        # A wrapper's own flags and arguments do not change the command either:
+    # A wrapper's own flags and arguments do not change the command either:
     # `sudo -E`, `timeout 60`, a two-word runner (`uv run`, `poetry run`,
     # `pipx run`) and a shell keyword (`if`, `then`, `do`, `!`) all still
     # leave `hf` as the command word (review of #550).
@@ -2134,9 +2134,8 @@ def _names_only_stage(stage: str) -> bool:
             patterns = [
                 stage[s:e].strip("'\"") for s, e in _pattern_spans(stage, verb, rest)
             ]
-                        return bool(patterns) and all(
-                _grep_pattern_stops_at_name(p) for p in patterns
-                        )
+            return bool(patterns) and all(
+                _grep_pattern_stops_at_name(p) for p in pat)
     return False
 
 
