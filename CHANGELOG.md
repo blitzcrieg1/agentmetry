@@ -89,6 +89,15 @@ to tell whether two weeks measured the same rules. The lines for 0.14.0 to
 
 ### Fixed
 
+- **A base64 decode flag inside a cluster earns T1140 (#55).** The decode
+  pattern read `-d` only as a token of its own, so `base64 -di payload.b64`
+  (decode plus ignore-garbage) and `-id` collapsed into T1059.004 even
+  though the plain spellings mapped to T1140 Deobfuscate/Decode. The flag
+  token is now read for a d/D anywhere in it, after any run of flags, so
+  `base64 --ignore-garbage -d` maps too. The encoding forms carry no d:
+  `base64 -w0 file` and `base64 --wrap=0 file` stay execution, as does a
+  bare operand.
+
 - **The #329 false-positive shapes hold in their other spellings.** A file
   named `hf` copied by `cp` was read as the Hugging Face CLI; the trait is
   anchored to the start of a stage, past wrappers like `sudo` and `uvx`.

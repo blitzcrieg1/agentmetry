@@ -1507,7 +1507,12 @@ CRON_INSTALL = re.compile(
 
 # T1140 Deobfuscate/Decode Files or Information.
 DECODE_COMMAND = re.compile(
-    r"\bbase64\s+(?:-\w+\s+)*(?:-d|--decode|-D)\b|"
+    # The decode flag may ride inside a cluster: `base64 -di` is decode plus
+    # ignore-garbage, and `-d` alone after other flags is the same act. The
+    # flag token is read for a d/D in it; the encoding flags carry neither
+    # (`base64 -w0 file`, `base64 --wrap=0 file` stay encoding).
+    r"\bbase64(?:\s+--?[\w-]+(?:=\S+)?)*\s+--decode\b|"
+    r"\bbase64(?:\s+--?[\w-]+(?:=\S+)?)*\s+-\w*[dD]\w*\b|"
     r"\bcertutil(?:\.exe)?\s+-decode(?:hex)?\b|"
     r"\bopenssl\s+(?:base64|enc)\b[^\n;&|]*\s-d\b|"
     r"\bxxd\s+(?:-\w+\s+)*-r\b|"
