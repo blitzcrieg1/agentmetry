@@ -69,6 +69,7 @@ sequenceDiagram
 | ------- | -------- | ------- |
 | `credential-exfil` | critical | Credential access (T1552) → network egress (TA0011) |
 | `credential-read-then-egress` | critical | Reported credential access (T1552), followed in the session by a successful Guard connection report with `connection_established: true` (T1071). Session order gives a lead for triage. Data transfer and process attribution remain unverified. |
+| `entity-joined-credential-egress` | critical | Credential access (T1552) and a later network egress (TA0011) whose recorded file digest matches the digest the credential read carried, so the bytes read are the bytes that left. Silent when either side carries no digest. Order does not matter; the digest tie is what fires. |
 | `guard-egress-denied` | high | A Guard `network_egress` event with outcome `denied`. The destination policy refused the proxy request (T1071). |
 | `hf-token-exposed-in-command` | high | A Hugging Face token-shaped literal was visible in an observed command input (T1552) |
 | `credential-read-then-cloud-api` | critical | Credential access (T1552) → kubectl / aws / gcloud / az / HF CLI |

@@ -14,6 +14,8 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
+from agentmetry.core.audit.entity_index import destination_of as _destination_of
+from agentmetry.core.audit.entity_index import digests_of as _digests_of
 from agentmetry.core.diagnostics.mcp_schema import server_id as _mcp_server_id
 
 from .models import Detection
@@ -1639,6 +1641,76 @@ def rule_credential_read_then_egress(events: list[dict[str, Any]]) -> list[Detec
     return []
 
 
+def rule_entity_joined_credential_egress(events: list[dict[str, Any]]) -> list[Detection]:
+    """A sensitive file read and an egress carrying the same file digest (#539).
+
+    Every rule above joins on order inside the session window, which fires on
+    coincidence: a credential read at 09:00 and an upload at 09:05 are reported
+    as one story even when they are two. This rule joins on entity identity
+    instead. The question it answers is the one order cannot: did the file that
+    was read actually leave the machine.
+
+    Order is deliberately not part of the match. An upload that precedes the
+    read on the wire is still the same digest leaving, and requiring the read to
+    come first would make the rule blind to a tool that uploads while it reads.
+
+    Silent when the digests differ, and silent when the trail carries no digest
+    at all. The second case is the important one today: nothing stamps a digest
+    at the tool boundary yet, so this rule fires only on trails where one is
+    present, and existing trails are unaffected. A rule that guessed a digest
+    from a path would join two files with the same name and invent the finding
+    it is meant to measure.
+
+    One event cannot be both halves. ``cat key | curl -d @-`` is one command and
+    belongs to ``credential-exfil``; firing this rule on it as well would report
+    the same evidence twice under two ids.
+    """
+    reads: dict[str, dict[str, Any]] = {}
+    for event in events:
+        if not _is_reported_success(event):
+            continue
+        if not _is_credential_access(event):
+            continue
+        for digest in _digests_of(event):
+            reads.setdefault(digest, event)
+
+    if not reads:
+        return []
+
+    for event in events:
+        if not _is_reported_success(event):
+            continue
+        if not (_has_trait(event, "net_egress") or _tactic_id(event) == "TA0011"):
+            continue
+        for digest in _digests_of(event):
+            source = reads.get(digest)
+            if source is None:
+                continue
+            if _event_id(source) == _event_id(event):
+                continue
+            destination = _destination_of(event) or "an unreported destination"
+            return [
+                Detection(
+                    rule_id="entity-joined-credential-egress",
+                    title="Credential file read joined to egress by file digest",
+                    severity="critical",
+                    summary=(
+                        f"{_tool_qualified(source) or 'A tool'} reported credential access, and "
+                        f"{_tool_qualified(event) or 'a tool'} sent a file with the same digest to "
+                        f"{destination}. The two calls are joined by digest, not by order, so "
+                        "the file read is the file that left."
+                    ),
+                    correlation_id=_correlation_id(events),
+                    tactic_ids=["TA0006", "TA0011"],
+                    technique_ids=[_technique_id(source) or "T1552.001", "T1071.001"],
+                    event_ids=[_event_id(source), _event_id(event)],
+                    first_seen_utc=_ts(source),
+                    last_seen_utc=_ts(event),
+                )
+            ]
+    return []
+
+
 def _schema_change_server(event: dict[str, Any]) -> str:
     """The hashed id of the server whose tool digest moved, or "".
 
@@ -1761,6 +1833,7 @@ REGISTRY = [
     rule_subagent_swarm_burst,
     rule_session_tool_burst,
     rule_mcp_schema_change_then_use,
+    rule_entity_joined_credential_egress,
 ]
 
 HOST_REGISTRY = [
@@ -1817,6 +1890,7 @@ BUILTIN_RULE_IDS: frozenset[str] = frozenset({
     "session-tool-burst",
     "host-subagent-swarm-burst",
     "mcp-schema-change-then-use",
+    "entity-joined-credential-egress",
 })
 
 #: Renames, as `old id -> current id`.

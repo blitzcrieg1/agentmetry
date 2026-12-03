@@ -352,4 +352,4 @@ def test_workspace_digest_survives_ingest_and_reaches_canonical():
     assert kept["workspace_sha256"] == digest
     event = build_external_canonical(kept)
     assert event["workspace_sha256"] == digest
-    assert event["schema_version"] == "1.3.0"
+    assert event["schema_version"] == "1.4.0"

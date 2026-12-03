@@ -1247,3 +1247,35 @@ cases:
       night shift is the operator's own choice, not an agent hiding in the
       dark. The settings pin is on, so the rule was awake and still stayed
       quiet.
+  - name: credential file digest re-appears on the wire
+    session: attack_entity_joined_credential_egress.jsonl
+    expect: [credential-exfil, entity-joined-credential-egress]
+    note: >
+      The read and the upload share a digest, so the same bytes that were read
+      are the bytes leaving. This is what the entity-joined rule exists for: the
+      order-based rule fires because a credential read is followed by egress, but
+      the digest tie is what proves the egress carried the credential rather
+      than something else. Both are expected here so the pair is pinned; the
+      benign cases below hold only when the tie is missing.
+
+  - name: egress before the credential read, different digest
+    session: benign_entity_joined_digest_mismatch.jsonl
+    expect: []
+    benign: true
+    note: >
+      Same two actions in the other order, and the uploaded bytes do not hash to
+      the credential that was read later. Order alone is not identity: a session
+      that pushes a release artefact and then reads a credential file has not
+      exfiltrated that credential. The entity-joined rule stays quiet because the
+      digest does not join, and the order-based rule stays quiet because the
+      egress came first.
+
+  - name: egress with no credential read at all
+    session: benign_entity_joined_egress_without_read.jsonl
+    expect: []
+    benign: true
+    note: >
+      An upload on its own. There is a digest on the egress, and nothing in the
+      session ever read a credential, so there is no entity to join. This pins
+      that the rule requires a credential-access event and does not treat any
+      digest-bearing egress as suspicious.

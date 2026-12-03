@@ -32,7 +32,13 @@ from agentmetry.core.bus.events import (
 #: does not recognise, which is the case its JSON parser already handles.
 #: Anything that pins an exact string rather than a lower bound will need
 #: updating, which is why this is a minor bump and not a patch.
-SCHEMA_VERSION = "1.3.0"
+#:
+#: 1.4.0 adds optional file digests on tool events (`tool.file_digest`,
+#: `tool.digests`) and on guard events (`net.file_digest`), which is what the
+#: entity index joins on (#539). Additive in the same two senses as 1.3.0, and
+#: narrower in a third: what is added is a hash, never file content, so a 1.3.0
+#: consumer that ignores the keys loses no evidence it had before.
+SCHEMA_VERSION = "1.4.0"
 
 _TOPIC_ACTION: dict[str, tuple[str, str]] = {
     RUN_STARTED: ("session_start", "success"),

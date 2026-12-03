@@ -473,6 +473,29 @@ what catches renumbering. Two examples that a from-memory mapping gets wrong:
 }
 ```
 
+## File digests (additive, 1.4.0)
+
+An event may name the content of a file by hash, so two events in one session can
+be tied to the same bytes without either carrying the bytes. The fields are
+additive and optional; an event that carries none behaves exactly as before.
+
+| Field | Where | Meaning |
+| --- | --- | --- |
+| `tool.file_digest` | `tool` | SHA-256 of the file the tool read, wrote or transferred, lowercase hex |
+| `tool.digests` | `tool` | A list of such digests, when one call touched several files |
+| `net.file_digest` | `net` | SHA-256 of the file body that left the host |
+
+A value shorter than 32 characters is ignored rather than trusted, because a
+truncated or guessed hash cannot be a SHA-256 and a loose match would join
+unrelated events. Only the digest is stored: the file body, its name and its
+size are not added by these fields. Producers that cannot compute a digest omit
+the field, and a rule that needs the tie stays silent rather than approximating
+it from a basename.
+
+The digest is what lets `entity-joined-credential-egress` say the bytes read are
+the bytes that left. Without a digest on both sides, the order-based rules remain
+the only signal, which is why they are still shipped.
+
 ## Redaction policy
 
 | Field | Default | Notes |

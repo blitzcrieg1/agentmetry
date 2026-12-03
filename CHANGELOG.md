@@ -5,7 +5,7 @@ All notable changes to Agentmetry are recorded here. The format follows
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) once out of
 alpha. While in **public alpha**, minor versions may carry breaking changes to
 APIs and integration surfaces. The canonical event schema is versioned
-separately (currently `1.3.0`) and changes additively.
+separately (currently `1.4.0`) and changes additively.
 
 Each release states its ruleset fingerprint, the hash `agentmetry dogfood` uses
 to tell whether two weeks measured the same rules. The lines for 0.14.0 to
@@ -15,6 +15,16 @@ to tell whether two weeks measured the same rules. The lines for 0.14.0 to
 
 ### Added
 
+- **A credential is joined to the egress by digest, not by order.** Session
+  events may now carry `tool.file_digest`, `tool.digests` and `net.file_digest`
+  (canonical schema 1.4.0, additive): a SHA-256 of the file a tool touched or
+  sent, never the file itself. The new `entity-joined-credential-egress` rule
+  fires when a credential-access event and a later egress event carry the same
+  digest, so the report can say the bytes that were read are the bytes that
+  left, instead of inferring it from the order of two actions. It stays silent
+  when either side has no digest, which is the state of every event recorded
+  before this change and of hooks that cannot hash yet. Order-based rules are
+  unchanged and still fire on their own.
 - **Writes outside the workspace are labelled.** A write that targets a
   credential store under the user's home (`~/.ssh`, `~/.aws`) or an
   autostart location (`.config/autostart`, `Library/LaunchAgents`, the
