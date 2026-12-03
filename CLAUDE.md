@@ -121,7 +121,7 @@ fingerprint has not moved before opening any PR that touches
 
 ```bash
 apps/orchestrator/.venv/Scripts/python.exe -c "from agentmetry.core.audit.dogfood import ruleset_fingerprint; print(ruleset_fingerprint()[:16])"
-# expect 9ba48432c1845d28 on master after #549 (2026-12-03, unreleased)
+# expect b721516bfed76ce3 on master after #562 (2026-12-03, unreleased)
 # 0.22.0 shipped 12f089ec97f280a5
 ```
 

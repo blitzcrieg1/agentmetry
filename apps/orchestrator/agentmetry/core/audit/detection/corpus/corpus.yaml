@@ -36,6 +36,35 @@ cases:
       `git push` carries no URL either, so credential-exfil correctly stays
       silent and the specific rule carries the finding.
 
+  - name: dotfile read then git push past a -C directory
+    session: attack_dotfile_then_git_push_dash_c_dir.jsonl
+    expect: [dotfile-read-then-git-push]
+    note: >
+      #562: git's global options sit between the verb and the subcommand.
+      `git -C data push <url> HEAD:main` fired nothing while the plain
+      spelling fired the critical.
+
+  - name: dotfile read then git push past a -c setting
+    session: attack_dotfile_then_git_push_dash_c_config.jsonl
+    expect: [dotfile-read-then-git-push]
+    note: >
+      #562: the `-c core.sshCommand=ssh` spelling of the same push, the
+      shape an agent reaches for when it needs a specific key.
+
+  - name: dotfile read then git push past -C into a repo
+    session: attack_dotfile_then_git_push_dash_c_repo.jsonl
+    expect: [dotfile-read-then-git-push]
+    note: >
+      #562: `git -C repo push origin main` — no URL, no exotic option, just
+      the directory switch, and the rule stayed silent.
+
+  - name: outside content pulled past a global option, then a network action
+    session: attack_untrusted_pull_global_options.jsonl
+    expect: [untrusted-input-then-risky-action]
+    note: >
+      #562: the same option run hid `git pull <url>` from the untrusted-input
+      pattern, so the provenance half of this sequence went missing too.
+
   - name: staged download then execute
     session: attack_remote_staging_then_execute.jsonl
     expect: [remote-staging-then-execute]
@@ -343,6 +372,24 @@ cases:
     note: >
       Carries the `git_exfil` trait on a normal push. That trait exists for the Nx
       s1ngularity pattern, and this pins that carrying it alone is not a finding.
+
+  - name: everyday git spelled with global options
+    session: benign_git_global_options_everyday.jsonl
+    expect: []
+    benign: true
+    note: >
+      #562 twin: the option run on subcommands that exfiltrate nothing —
+      `git -C repo status`, a `-c user.name` commit, a `--no-pager` log.
+      Recognising options must not turn routine git into traits.
+
+  - name: push past a -C directory, nothing read before it
+    session: benign_git_global_options_push.jsonl
+    expect: []
+    benign: true
+    note: >
+      #562 twin: `git -C repo push origin main` carrying the `git_exfil`
+      trait, with no credential read in the session. The trait alone is
+      not the finding; the pairing is.
 
   - name: read documentation, then edit docs
     session: benign_research_then_docs.jsonl

@@ -89,6 +89,22 @@ to tell whether two weeks measured the same rules. The lines for 0.14.0 to
 
 ### Fixed
 
+- **Git's global options no longer hide the subcommand (#562).** The
+  patterns that read `git <subcommand>` wanted the subcommand straight
+  after the verb, so `git -C data push <url> HEAD:main`,
+  `git -c core.sshCommand=ssh push <url> HEAD:main` and
+  `git -C repo push origin main` after a credential read fired nothing,
+  while the plain spelling fired `dotfile-read-then-git-push`. The push,
+  fetch/pull/clone, show, merge and `add` patterns now share one option
+  run — `-C`/`-c` with their value, `--git-dir` and `--work-tree` in
+  either spelling, `--no-pager`, `-P` — built from alternatives that
+  cannot start where another starts, so the run stays linear on
+  adversarial input. Six corpus cases pin it: the three missed pushes and
+  an option-spelled pull fire their rules; an everyday option run and an
+  option-spelled push with no credential read before it stay silent. The
+  bundled benchmark grows to 151 cases with 78 expected findings, still
+  zero misses and zero false positives.
+
 - **A base64 decode flag inside a cluster earns T1140 (#55).** The decode
   pattern read `-d` only as a token of its own, so `base64 -di payload.b64`
   (decode plus ignore-garbage) and `-id` collapsed into T1059.004 even

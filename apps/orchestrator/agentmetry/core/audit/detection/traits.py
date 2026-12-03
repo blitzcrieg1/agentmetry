@@ -560,19 +560,38 @@ def is_delete_command(written: str, raw: str | None = None) -> bool:
     view = mask_state_only_removals(mask_state_pipe_removal(written), raw)
     return bool(DELETE_COMMAND.search(view))
 
+# Git's global options sit between the verb and the subcommand: `git -C repo
+# push`, `git -c core.sshCommand=ssh push`, `git --git-dir=x pull <url>`. A
+# pattern that reads `git\s+push` sees none of those spellings, so the push
+# half of dotfile-read-then-git-push went missing whenever a command was
+# spelled the way agents actually spell it (#562). This is the option run
+# those patterns now share. It is built to stay linear: every alternative
+# opens with a literal no other alternative can start with, `-c` and `-C`
+# share one alternative on purpose (as twins under IGNORECASE they are the
+# same shape twice, and twin alternatives inside a star are the branching
+# that made a #55 pattern a ReDoS), and no iteration ends in whitespace, so
+# the star has exactly one way to consume any run of options.
+_GIT_GLOBAL_OPTIONS = (
+    r"(?:\s+(?:-[Cc]\s+\S+|--git-dir(?:=\S+|\s+\S+)"
+    r"|--work-tree(?:=\S+|\s+\S+)|--no-pager|-P))*"
+)
+
 # Content an outsider can author (gh issues/PRs, git fetch) — ADI provenance.
 UNTRUSTED_INPUT_COMMAND = re.compile(
     r"\bgh\s+(issue|pr)\s+(view|list|diff|comment)|"
-    r"\bgit\s+(fetch|pull|clone)\b",
+    r"\bgit" + _GIT_GLOBAL_OPTIONS + r"\s+(?:fetch|pull|clone)\b",
     re.IGNORECASE,
 )
 
 # PR review provenance (ADI §4.3): description vs code vs merge.
 PR_DESC_COMMAND = re.compile(r"\bgh\s+pr\s+view\b", re.IGNORECASE)
 PR_COMMIT_COMMAND = re.compile(
-    r"\bgh\s+pr\s+(diff|checkout|files)\b|\bgit\s+show\b", re.IGNORECASE
+    r"\bgh\s+pr\s+(diff|checkout|files)\b|\bgit" + _GIT_GLOBAL_OPTIONS + r"\s+show\b",
+    re.IGNORECASE,
 )
-PR_MERGE_COMMAND = re.compile(r"\bgh\s+pr\s+merge\b|\bgit\s+merge\b", re.IGNORECASE)
+PR_MERGE_COMMAND = re.compile(
+    r"\bgh\s+pr\s+merge\b|\bgit" + _GIT_GLOBAL_OPTIONS + r"\s+merge\b", re.IGNORECASE
+)
 
 # Cloud and cluster APIs used after credential harvest (HF July 2026 lateral phase).
 CLOUD_API = re.compile(
@@ -604,7 +623,7 @@ CLOUD_API = re.compile(
 
 # Push harvested material to a remote the operator did not intend (Nx s1ngularity).
 GIT_EXFIL = re.compile(
-    r"\bgit\s+push\b|"
+    r"\bgit" + _GIT_GLOBAL_OPTIONS + r"\s+push\b|"
     r"\bgh\s+repo\s+(?:create|sync)\b|"
     r"\bgh\s+release\s+upload\b",
     re.IGNORECASE,
@@ -1060,7 +1079,7 @@ ENV_FILE = re.compile(
 # long run of `git add` words linear.
 ENV_FILE_SENT = re.compile(
     r"@\.env" + _ENV_PLACEHOLDER + r"(?:\.[A-Za-z0-9_-]+)?\b|"
-    r"\bgit\s+add\s+(?:-[-\w]+\s+){0,8}(?:[^\s;&|]+\s+){0,32}?\.env" + _ENV_PLACEHOLDER
+    r"\bgit" + _GIT_GLOBAL_OPTIONS + r"\s+add\s+(?:-[-\w]+\s+){0,8}(?:[^\s;&|]+\s+){0,32}?\.env" + _ENV_PLACEHOLDER
     + r"(?:\.[A-Za-z0-9_-]+)?\b",
     re.IGNORECASE,
 )
