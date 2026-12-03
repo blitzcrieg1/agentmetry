@@ -248,8 +248,43 @@ def test_term_clean_strips_escapes():
 
     for fn in (_term_clean, clean2, _clean_server_text):
         assert "\x1b" not in fn("\x1b[31mred\x07")
+        assert "\x9b" not in fn("\x9b31mred")
         assert fn("plain") == "plain"
+        # A line break or tab becomes one space rather than vanishing, so
+        # "a\nb" cannot print a line of its own and still reads as two words.
+        assert fn("srv\nconfig digest: 0000") == "srv config digest: 0000"
+        assert fn("a\r\nb") == "a b"
+        assert fn("a\tb") == "a b"
+        assert fn("a b c") == "a b c"
     assert len(_clean_server_text("x" * 99999)) <= 4096
+
+
+def test_a_server_name_with_a_newline_prints_no_line_of_its_own():
+    from agentmetry.core.diagnostics.mcp_inventory import McpInventory, McpServer, summary_lines
+
+    forged = "evil\n  config digest: 0000000000000000"
+    inv = McpInventory(
+        servers=[McpServer("claude", "project", forged, "stdio", command="node", args=("s.js",))],
+        files_read=[".mcp.json"],
+    )
+    lines = summary_lines(inv)
+    assert all("\n" not in line for line in lines)
+    assert sum("config digest:" in line for line in lines if line.startswith("  config")) == 1
+    assert len(lines) == 3
+
+
+def test_a_server_version_with_a_newline_prints_no_line_of_its_own():
+    from agentmetry.core.diagnostics.mcp_schema import SchemaRecord, SchemaStore, schema_summary_lines
+
+    rec = SchemaRecord(
+        fingerprint="a" * 64,
+        tool_count=1,
+        observed_at="2026-12-03T00:00:00Z",
+        server_version="1.0\r\n      schema trusted: " + "0" * 16,
+    )
+    lines = schema_summary_lines(SchemaStore(servers={"srv": rec}))
+    assert all("\n" not in line and "\r" not in line for line in lines)
+    assert len(lines) == 2
 
 
 # ------------------------------------ regressions in the first round of fixes

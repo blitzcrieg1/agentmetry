@@ -210,7 +210,10 @@ and the input hash.
 
 - **Smaller hardening.** Terminal control sequences are stripped from
   MCP config and server text in `doctor` and MCP output and from error
-  text the MCP proxy records. Restricted-tool names fold dots and
+  text the MCP proxy records. Line breaks and tabs in that text become a
+  single space, so a server name or version carrying a newline can no
+  longer print a line of its own, such as a forged config digest.
+  Restricted-tool names fold dots and
   whitespace as well as case, `_` and `-`. The ingest token's temporary
   file is made owner-only before it is renamed into place (outside
   Windows), and a failure to restrict the token's permissions is logged
