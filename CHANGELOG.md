@@ -5,7 +5,7 @@ All notable changes to Agentmetry are recorded here. The format follows
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) once out of
 alpha. While in **public alpha**, minor versions may carry breaking changes to
 APIs and integration surfaces. The canonical event schema is versioned
-separately (currently `1.3.0`) and changes additively.
+separately (currently `1.4.0`) and changes additively.
 
 Each release states its ruleset fingerprint, the hash `agentmetry dogfood` uses
 to tell whether two weeks measured the same rules. The lines for 0.14.0 to
@@ -14,6 +14,17 @@ to tell whether two weeks measured the same rules. The lines for 0.14.0 to
 ## [Unreleased]
 
 ### Added
+
+- Reader-only entity correlation for #539. An additive canonical schema 1.4.0
+  documents optional file-digest metadata. A local SQLite entity index derives
+  allowlisted identifiers and durable observations from the existing JSONL
+  trail. The experimental `credential-read-bound-egress` rule joins credential
+  access and egress by the same SHA-256 within one host session, in either
+  order, beyond the sequence window and live event cap. No hook stamps digests
+  and no file contents are read. The rule fires on nothing in today's trails
+  until a producer stamps a digest. Three synthetic corpus cases bring the
+  benchmark to 145 cases, 74 expected detections, zero misses and zero false
+  positives. Private history replay remains a maintainer gate before merge.
 
 - **Writes outside the workspace are labelled.** A write that targets a
   credential store under the user's home (`~/.ssh`, `~/.aws`) or an

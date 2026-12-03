@@ -1,4 +1,4 @@
-# Agentmetry event schema (v1.3.0)
+# Agentmetry event schema (v1.4.0)
 
 Canonical JSON events for IDE hook capture and MCP audit. The orchestrator writes these to:
 
@@ -534,3 +534,19 @@ It does **not** see unmanaged ChatGPT, Cursor with hooks disabled, or browser co
 Agentmetry-native events use `agent.name: "agentmetry"` and omit `source` (implicit Tier A).
 
 `source.app` is one of the allowlisted agents (`KNOWN_EXTERNAL_APPS` in `core/audit/external.py`), or `unknown`. An unlisted name is recorded as `unknown`, with the name the client claimed in `source.claimed_app`, reduced to at most 64 characters of `a-z 0-9 _ . -` (additive; schema stays 1.2.0). Through 0.9.5 an unlisted name was recorded as `cursor`. A missing `source_app` still records as `cursor`, because hooks that predate the field post without it.
+
+
+## Optional file-digest reader metadata (1.4.0)
+
+This additive version documents three optional fields: `tool.file_digest` and
+`net.file_digest` are SHA-256 strings of exactly 64 hexadecimal characters;
+`tool.digests` is a list of those strings. They describe file content identity,
+never the arguments hashed into `tool.input_hash`. All existing event fields
+and required-field contracts remain unchanged. Older events remain readable.
+
+The Phase 1 entity reader consumes these fields only when already present in
+canonical JSONL. Current hooks and the external ingest producer do not stamp or
+transport these fields. No file contents are read or captured by this change,
+and the new rule fires on nothing in today's trails until a producer stamps a
+digest. See [entity correlation](detection-rules.md#experimental-entity-correlation-phase-1-539)
+for validation, scope and effective retention.

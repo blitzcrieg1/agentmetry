@@ -50,9 +50,19 @@ def observe(canonical: dict[str, Any]) -> list[Detection]:
     store = get_live_store()
     events = store.append_event(corr, canonical)
 
+    from agentmetry.core.audit.entity_index import EntityIndex, index_path
+    from agentmetry.core.config import settings
+    from .rules import rule_credential_read_bound_egress
+
+    with EntityIndex(index_path()) as index:
+        index.sync(settings.audit_export_path)
+        index.observe(canonical)
+        evidence = index.matching_events(str(canonical.get("host_id") or ""), corr)
+    entity_detections = rule_credential_read_bound_egress(evidence)
+
     fresh: list[Detection] = []
     seen_in_batch: set[str] = set()
-    for detection in run_detections(events):
+    for detection in [*run_detections(events), *entity_detections]:
         # Dedup within this call (a rule may return several findings) without
         # persisting — persistence is the caller's job, post-emit.
         if detection.rule_id in seen_in_batch or store.is_emitted(corr, detection.rule_id):

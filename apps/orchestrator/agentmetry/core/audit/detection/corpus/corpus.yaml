@@ -1326,3 +1326,21 @@ cases:
       benign_patch_mentions_credential_paths pins for apply_patch; here an
       `echo` redirect carries it, and the path rules read it as a read of
       the key it names.
+
+  - name: attack_entity_digest_match
+    session: attack_entity_digest_match.jsonl
+    expect: [credential-read-bound-egress]
+    benign: false
+    note: Synthetic file digest reader case beyond the sequence window.
+
+  - name: benign_entity_unrelated_egress
+    session: benign_entity_unrelated_egress.jsonl
+    expect: []
+    benign: true
+    note: Synthetic file digest reader case beyond the sequence window.
+
+  - name: benign_entity_digest_mismatch
+    session: benign_entity_digest_mismatch.jsonl
+    expect: []
+    benign: true
+    note: Synthetic file digest reader case beyond the sequence window.

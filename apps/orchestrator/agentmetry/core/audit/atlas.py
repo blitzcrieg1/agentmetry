@@ -189,6 +189,7 @@ INDIRECT_PROMPT_INJECTION = _a(
 #: rule_id -> ATLAS technique. Absent means the rule has no ATLAS meaning, and
 #: absent is the common case.
 DETECTION_ATLAS: dict[str, dict[str, str]] = {
+    "credential-read-bound-egress": _TOOL_EXFILTRATION,
     # Content arrives from a channel the model did not control, and the agent
     # then acts on it. That sequence is the observable signature of indirect
     # prompt injection: ATLAS describes injection "via a separate data channel

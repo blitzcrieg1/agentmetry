@@ -486,7 +486,23 @@ async def audit_detections(correlation_id: str):
         events = get_trail_db().events_for_detection(correlation_id)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+    # The trail query is capped; durable entity evidence is not sequence-bound.
+    from agentmetry.core.audit.entity_index import EntityIndex, index_path
+
+    def read_entity_evidence():
+        with EntityIndex(index_path()) as index:
+            index.sync(settings.audit_export_path)
+            return index.session_evidence(correlation_id)
+
+    entity_events = await asyncio.to_thread(read_entity_evidence)
     detections = run_detections(events)
+    from agentmetry.core.audit.detection.rules import rule_credential_read_bound_egress
+
+    if not any(d.rule_id == "credential-read-bound-egress" for d in detections):
+        detections.extend(rule_credential_read_bound_egress(entity_events))
+        from agentmetry.core.audit.detection.models import SEVERITY_RANK
+
+        detections.sort(key=lambda d: (SEVERITY_RANK.get(d.severity, 99), d.first_seen_utc))
     dispositions = get_disposition_store().for_correlation(correlation_id)
     for detection in detections:
         detection.disposition = dispositions.get(detection.rule_id)

@@ -1,4 +1,4 @@
-"""Map durable outbox rows to Agentmetry canonical events (schema v1.2.0)."""
+"""Map durable outbox rows to Agentmetry canonical events (schema v1.4.0)."""
 
 from __future__ import annotations
 
@@ -23,6 +23,8 @@ from agentmetry.core.bus.events import (
     TOOL_DENIED,
 )
 #: Canonical event schema version.
+#: 1.4.0 documents optional tool.file_digest, tool.digests and net.file_digest
+#: reader metadata. No producer captures file contents or adds digests.
 #:
 #: 1.2.0 adds an optional `atlas` block on detection events. 1.3.0 adds an
 #: optional `workspace_sha256` (SHA-256 of the session's workspace path, so
@@ -32,7 +34,7 @@ from agentmetry.core.bus.events import (
 #: does not recognise, which is the case its JSON parser already handles.
 #: Anything that pins an exact string rather than a lower bound will need
 #: updating, which is why this is a minor bump and not a patch.
-SCHEMA_VERSION = "1.3.0"
+SCHEMA_VERSION = "1.4.0"
 
 _TOPIC_ACTION: dict[str, tuple[str, str]] = {
     RUN_STARTED: ("session_start", "success"),
