@@ -2135,7 +2135,8 @@ def _names_only_stage(stage: str) -> bool:
                 stage[s:e].strip("'\"") for s, e in _pattern_spans(stage, verb, rest)
             ]
             return bool(patterns) and all(
-                _grep_pattern_stops_at_name(p) for p in pat)
+                _grep_pattern_stops_at_name(p) for p in patterns
+            )
     return False
 
 
