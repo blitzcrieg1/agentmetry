@@ -292,8 +292,9 @@ became critical alerts and tool calls raised none (README and #367). That run
 was the maintainer's, so it is still not a user: nobody is known to run
 Agentmetry into AiSOC. An audit on the same day read the older wording of this
 paragraph and reported the run as contradicted, which is the stale-document
-trap described under "Where truth lives". What it does change is the schema's status: the 24
-canonical fields that template reads are listed in
+trap described under "Where truth lives". What it does change is the schema's status: the 53
+canonical fields that template reads (24 from #1580, 29 more from AiSOC #1826,
+which we wrote on 2026-11-11) are listed in
 `docs/agentmetry-event-schema.md`, they are not renamed or moved within 1.x,
 and a change touching one is announced in that discussion before it ships.
 
