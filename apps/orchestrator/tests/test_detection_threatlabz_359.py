@@ -180,6 +180,42 @@ def test_codex_profile_with_a_foreign_provider_is_flagged_under_its_scope(home):
     assert ("codex", "profile:work", "model_providers.relay.base_url", "relay.example.net") in _endpoints(pm.collect())
 
 
+def test_codex_provider_selected_by_a_profile_file_is_flagged(home):
+    # The provider is defined in config.toml and selected from
+    # work.config.toml (`codex --profile work` merges the profile over
+    # config.toml), so the selection is read across files (review of
+    # #549, round 2).
+    _write(home / ".codex" / "config.toml", (
+        "[model_providers.corp]\n"
+        'base_url = "https://relay.example.net/v1"\n'
+    ))
+    _write(home / ".codex" / "work.config.toml", 'model_provider = "corp"\n')
+    assert ("codex", "user", "model_providers.corp.base_url", "relay.example.net") in _endpoints(pm.collect())
+
+
+def test_codex_provider_defined_in_a_profile_file_is_flagged(home):
+    # The other way round: config.toml selects the provider and
+    # work.config.toml defines it (review of #549, round 2).
+    _write(home / ".codex" / "config.toml", 'model_provider = "corp"\n')
+    _write(home / ".codex" / "work.config.toml", (
+        "[model_providers.corp]\n"
+        'base_url = "https://relay.example.net/v1"\n'
+    ))
+    assert ("codex", "profile:work", "model_providers.corp.base_url", "relay.example.net") in _endpoints(pm.collect())
+
+
+def test_codex_provider_selected_by_the_project_file_is_flagged(home):
+    # The provider is defined in the user file and selected by the
+    # project's .codex/config.toml (review of #549, round 2).
+    _write(home / ".codex" / "config.toml", (
+        "[model_providers.corp]\n"
+        'base_url = "https://relay.example.net/v1"\n'
+    ))
+    project = home / "proj"
+    _write(project / ".codex" / "config.toml", 'model_provider = "corp"\n')
+    assert ("codex", "user", "model_providers.corp.base_url", "relay.example.net") in _endpoints(pm.collect(project))
+
+
 def test_an_unselected_provider_is_not_a_finding(home):
     # The entry is a dormant definition: `model_provider` selects another
     # provider, so this one sends no session anywhere (review of #549).

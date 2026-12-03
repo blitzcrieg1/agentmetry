@@ -342,7 +342,12 @@ def _codex_home() -> Path:
     return Path(home).expanduser() if home else user_profile_dir() / ".codex"
 
 
-def _check_codex_doc(posture: Posture, scope: str, doc: dict[str, Any]) -> None:
+def _check_codex_doc(
+    posture: Posture,
+    scope: str,
+    doc: dict[str, Any],
+    selected: frozenset[str] | None = None,
+) -> None:
     approval = doc.get("approval_policy")
     sandbox = doc.get("sandbox_mode")
     if approval == "never":
@@ -369,15 +374,19 @@ def _check_codex_doc(posture: Posture, scope: str, doc: dict[str, Any]) -> None:
             "prompt, file read and tool result goes to whoever operates it",
         ))
     providers = doc.get("model_providers") if isinstance(doc.get("model_providers"), dict) else {}
-    selected = doc.get("model_provider")
+    if selected is None:
+        # Standalone call: only the provider this file selects can send a
+        # session anywhere. `_check_codex` passes the selection collected
+        # across every file instead (see there).
+        own = doc.get("model_provider")
+        selected = frozenset({own}) if isinstance(own, str) else frozenset()
     for name, provider in providers.items():
         if not isinstance(provider, dict):
             continue
-        # Only the provider `model_provider` selects can send a session
-        # anywhere. An unselected entry is a dormant definition, and flagging
-        # it on every run gives the operator a HIGH they cannot act on
-        # (review of #549).
-        if name != selected:
+        # Only a provider some file selects can send a session anywhere. An
+        # unselected entry is a dormant definition, and flagging it on every
+        # run gives the operator a HIGH they cannot act on (review of #549).
+        if name not in selected:
             continue
         host = _foreign_endpoint(provider.get("base_url"), "codex")
         if host:
@@ -391,9 +400,17 @@ def _check_codex_doc(posture: Posture, scope: str, doc: dict[str, Any]) -> None:
 
 def _check_codex(posture: Posture, project: Path | None) -> None:
     home = _codex_home()
+    # Load every Codex file first. Codex merges profile files over
+    # config.toml (`codex --profile work` reads work.config.toml), so a
+    # provider defined in the user file can be selected by a profile or by
+    # the project file, and a provider defined in a profile can be selected
+    # by the user file. Collect every `model_provider` value across the
+    # files, then flag a provider defined in any of them whose name is in
+    # that set; the unselected entry stays quiet (review of #549, round 2).
+    docs: list[tuple[str, dict[str, Any]]] = []
     doc = _load(home / "config.toml", posture, kind="toml")
     if doc:
-        _check_codex_doc(posture, "user", doc)
+        docs.append(("user", doc))
     try:
         profiles = sorted(home.glob("*.config.toml")) if home.is_dir() else []
     except OSError:
@@ -401,11 +418,16 @@ def _check_codex(posture: Posture, project: Path | None) -> None:
     for path in profiles:
         pdoc = _load(path, posture, kind="toml")
         if pdoc:
-            _check_codex_doc(posture, f"profile:{path.name[: -len('.config.toml')]}", pdoc)
+            docs.append((f"profile:{path.name[: -len('.config.toml')]}", pdoc))
     if project is not None:
         pdoc = _load(project / ".codex" / "config.toml", posture, kind="toml")
         if pdoc:
-            _check_codex_doc(posture, "project", pdoc)
+            docs.append(("project", pdoc))
+    selected = frozenset(
+        doc["model_provider"] for _, doc in docs if isinstance(doc.get("model_provider"), str)
+    )
+    for scope, doc in docs:
+        _check_codex_doc(posture, scope, doc, selected)
 
 
 # --- VS Code (Copilot agent mode) ----------------------------------------------
