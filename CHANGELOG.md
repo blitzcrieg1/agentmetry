@@ -49,39 +49,46 @@ to tell whether two weeks measured the same rules. The lines for 0.14.0 to
   `hooks status`, since an `uncovered` agent there tells a fleet that
   installing hooks will help, and for Vibe it cannot.
 
-- **The mapper names the ThreatLabz campaign's remaining techniques (#359).**
-  ProjectDiscovery's `httpx` joins the network-service scanners (T1046) --
-  only with a prober flag (`-l`, `-list`, `-title`), because encode's
-  `httpx[cli]` client shares the name and reads one URL -- `sqlmap` maps to
-  T1190 Exploit Public-Facing Application, an ssh reverse tunnel or SOCKS
-  proxy (`-R`/`-D`) maps to T1572 Protocol Tunneling, and Backblaze's
-  `b2 upload-file` (both spellings, and `b2 sync` towards a `b2://`
-  destination) maps to T1567.002 Exfiltration to Cloud Storage, the
-  technique `rclone copy ... b2:` already earned. All were recorded as
-  T1059.004 Unix Shell before. A local forward (`ssh -L`) stays execution:
-  through a bastion it is how a developer reaches a database, and counting
-  it as C2 made a credential read followed by a local forward a critical
-  `credential-exfil`. The tunnel scan steps over option arguments (`-p`,
-  `-o`, `-i`, `-J`, `-F`, `-l`), and the flag class is case-sensitive,
-  because ssh's flags are: `-l` is the login name, not a tunnel.
+### Fixed
 
-- **Posture flags agents pointed at a model server that is not the vendor's
-  API (#359).** A Claude Code `env.ANTHROPIC_BASE_URL`, a Codex
-  `openai_base_url`, or the base URL of the Codex provider that
-  `model_provider` actually selects, naming a host other than the vendor's
-  own API, is a high-severity finding carrying the host only: prompts, file
-  reads and tool results go to whoever operates that endpoint. Loopback
-  endpoints are not flagged (by address, so 127.0.0.2 counts), an
-  unselected provider entry is not flagged, and neither is a host the
-  operator approved in `AGENTMETRY_APPROVED_MODEL_HOSTS` -- a company
-  gateway or an Azure OpenAI tenant is a choice, not a finding.
+- **The #329 false-positive shapes hold in their other spellings.** A file
+  named `hf` copied by `cp` was read as the Hugging Face CLI; the trait is
+  anchored to the start of a stage, past wrappers like `sudo` and `uvx`.
+  A quoted PowerShell state target (`Remove-Item 'Env:\X'`,
+  `-Confirm:$false`) counted as a deletion, because the masked view blanks
+  the quotes the exemption needs; it is judged on the raw text now. The
+  names-only `.env` spellings are covered whole: `sed -n 's/=.*//p'`,
+  `grep -o` with a pattern ending at `=`, a direct `awk -F= '{print $1}'`
+  with no pipe, and a `-f1,1` field list. Text written into a file by
+  `echo`, `printf` or a PowerShell content cmdlet no longer earns
+  `credential_access`/`private_key` from the paths it names. The same pass
+  closes the mirror image: a flag carrying its value (`awk -F=`,
+  `head -n 5`, `grep --color=never`) stopped the `.env` pattern before it
+  reached the file, so `awk -F= '{print $2}' .env` printed every value and
+  matched nothing. The anchor also covers a wrapper's own flags and
+  arguments (`sudo -E`, `timeout 60`), two-word runners (`uv run`,
+  `poetry run`, `pipx run`) and shell keywords (`if`, `then`, `do`, `!`);
+  and a `grep -o` pattern is names-only only when nothing before its final
+  `=` can match `=` itself, so `'^[A-Z_]+=.*='` still reads values.
+  Corpus: six cases added (140 total, 71 expected
+  findings, zero misses, zero false positives).
 
-- **The detection corpus adds ThreatLabz campaign coverage (#359).** The
-  benchmark contains 137 cases (67 attack, 70 benign), with 70 expected
-  findings, zero misses, and zero false positives. The benign twin pins
-  that an authorised scanner sweep on the same tooling fires no rule, and
-  a further benign case pins that reading `.env` and then opening a local
-  forward to a database fires none either.
+- **A setup-script `export` of a token no longer opens the cloud-CLI
+  sequence.** `export HF_TOKEN=...` followed by `hf upload` fired
+  `credential-read-then-cloud-api` at critical, the mirror image of the
+  `source .env` shape #431 already excused: setting a variable provisions
+  the shell for the provider's own CLI, so a command that only assigns
+  variables now earns `credential_env_load` and does not start the
+  sequence. A later command that sends the token is still caught in that
+  command. The label applies only when the signal is the token itself: an
+  assignment naming a credential file (`export F=~/.aws/credentials`)
+  keeps its read, and a bare reference (`$NAME`, `${NAME}`) copies a token
+  already in the shell, so it keeps its read too -- only a literal value
+  provisions. The detection corpus adds two cases: the benign export-then-
+  upload shape and an attack case where the copied variable is sent to a
+  collector (142 cases, 73 expected findings, zero misses, zero false
+  positives); the literal token at the hook boundary remains an
+  `hf-token-exposed-in-command` finding, as recorded for the issuer cases.
 
 ### Security
 
