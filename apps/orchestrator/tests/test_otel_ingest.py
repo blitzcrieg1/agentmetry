@@ -345,6 +345,31 @@ def test_cli_prints_the_environment_for_claude_code():
     assert "OTEL_EXPORTER_OTLP_PROTOCOL=http/json" in out.stdout
 
 
+def test_the_environment_carries_the_key_the_receiver_requires(monkeypatch):
+    """Settings that leave the key out get a 401 on every export."""
+    from agentmetry.core import api_token
+
+    monkeypatch.setattr(api_token, "signing_key", lambda: b"k-123")
+    shown = otel_ingest.claude_env_lines(4318, show_key=True)
+    assert "OTEL_EXPORTER_OTLP_HEADERS=X-API-Key=k-123" in shown
+
+
+def test_the_startup_banner_does_not_print_the_key(monkeypatch):
+    from agentmetry.core import api_token
+
+    monkeypatch.setattr(api_token, "signing_key", lambda: b"k-123")
+    banner = otel_ingest.claude_env_lines(4318)
+    assert not any("k-123" in line for line in banner)
+    assert any(line.startswith("OTEL_EXPORTER_OTLP_HEADERS=X-API-Key=") for line in banner)
+
+
+def test_no_header_line_when_auth_is_disabled(monkeypatch):
+    from agentmetry.core import api_token
+
+    monkeypatch.setattr(api_token, "signing_key", lambda: b"")
+    assert not any("OTEL_EXPORTER_OTLP_HEADERS" in line for line in otel_ingest.claude_env_lines(4318))
+
+
 def test_the_old_script_path_still_works():
     out = subprocess.run(
         [sys.executable, str(REPO_ROOT / "scripts" / "otel_receiver.py"), "--print-mapping"],

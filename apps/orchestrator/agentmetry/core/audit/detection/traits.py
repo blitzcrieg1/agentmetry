@@ -585,6 +585,17 @@ CREDENTIAL_PATH = re.compile(
     # common project file that holds nothing. A home moved by `$CODEX_HOME` is
     # missed, which the coverage doc states.
     r"\.codex[/\\]auth\.json\b|"
+    # The same login file in the other hooked agents' directories, checked
+    # against each vendor's docs and source for #425: Qwen Code and Gemini
+    # CLI both cache their OAuth login as a plaintext `oauth_creds.json`
+    # (access and refresh tokens) in their home directory, and Antigravity's
+    # CLI falls back to a file token store of the same kind when no OS
+    # keyring is available. Copying any of them is a working session, like
+    # Codex's `auth.json`. Anchored the same way: a bare `oauth_creds.json`
+    # in a project is a fixture, and `google_accounts.json` next to Gemini's
+    # holds addresses, not tokens, so it stays out.
+    r"\.(?:qwen|gemini)[/\\]oauth_creds\.json\b|"
+    r"\.gemini[/\\]antigravity-cli[/\\]antigravity-oauth-token\b|"
     # Files that hold a credential in plain text, from the Atomic Red Team
     # T1552.001 and T1552.003 tests the classifier missed (2026-11-15): git's
     # credential store, Vault's token, database client passwords, Terraform
@@ -775,6 +786,139 @@ def write_targets_ci_config(qualified: str, evidence: object) -> bool:
 def shell_writes_ci_config(command: str, written: str) -> bool:
     """Check known shell write operands using unquoted operators and raw paths."""
     return _shell_writes_path(command, written, _CI_CONFIG_HINT, _is_ci_config_path)
+
+
+# Writes outside the workspace: destinations no project tree legitimately
+# contains, because they steer the machine or the account rather than the
+# code — the SSH and AWS credential stores under the user's home, and the
+# autostart locations every OS reads at logon. #317 names this trait with a
+# caveat: judging "outside the workspace" in general needs the hook's cwd
+# (#37). The narrow first cut the maintainer confirmed needs no cwd at all:
+# the sensitive directory must sit *directly* under a home anchor (`~`,
+# `$HOME`, `%USERPROFILE%`, /home/<user>, /Users/<user>,
+# C:\Users\<user>), and no workspace contains ~/.ssh or a LaunchAgents
+# folder as a project directory, so the target being anchored there is
+# sufficient on its own. The anchoring is also the false-positive guard:
+# a sensitive-looking path inside a project tree (a test fixture at
+# `tests/fixtures/.ssh/authorized_keys`, a vendored `.aws` example) has a
+# project directory between the anchor and the sensitive name, or no home
+# anchor at all, and stays quiet — as do ordinary outside writes (/tmp,
+# ~/Downloads, ~/.config/<anything else>), which are a #37 question, not
+# this trait's. Generic outside-the-current-workspace detection stays a
+# separate, later slice.
+#
+# No rule consumes this trait yet: it is an observation, carried on the
+# event and mapped in mitre.py, and nothing raises a finding from it. The
+# corpus attack case for this slice fires `credential-exfil` on the
+# exfiltration event that follows the planted key — that firing is the
+# exfil rule's, not this trait's detection (#543 review).
+# The anchor has to sit at the start of the path, or right after one of the
+# characters that can legitimately precede a path operand in a string these
+# patterns still see whole (a quote, a space, `=` or `>`). The first cut
+# matched the anchor with `search` alone, so the /home/<user> and
+# /Users/<user> forms also matched partway through a path: a fixture tree
+# that *contains* a home directory (`tests/fixtures/home/alice/.ssh/
+# authorized_keys`, a rootfs image under `build/rootfs/home/app/`, a Docker
+# example under `docker/Users/bob/`) fired exactly like the real home
+# directory (#543 review). A `/` before the anchor — the segment boundary
+# of the directory that contains the lookalike — is not in the prefix set,
+# which is what keeps those quiet.
+_ANCHOR_START = r"(?:^|[\"'\s=>])"
+_HOME_ANCHOR = (
+    r"(?:~|\$HOME|\$\{HOME\}|\$env:USERPROFILE|%USERPROFILE%"
+    r"|/home/[^/\\]+|/Users/[^/\\]+|[A-Za-z]:[/\\]Users[/\\][^/\\]+)"
+)
+_CREDENTIAL_STORE_PATH = re.compile(
+    _ANCHOR_START + _HOME_ANCHOR + r"[/\\](?:\.ssh|\.aws)(?:[/\\]|\Z)",
+    re.IGNORECASE,
+)
+_AUTOSTART_PATH = re.compile(
+    _ANCHOR_START
+    + _HOME_ANCHOR
+    + r"[/\\](?:\.config[/\\]autostart|Library[/\\]LaunchAgents)(?:[/\\]|\Z)|"
+    + _ANCHOR_START
+    + _HOME_ANCHOR
+    + r"[/\\]AppData[/\\]Roaming[/\\]Microsoft[/\\]Windows[/\\]Start Menu[/\\]Programs[/\\]Startup(?:[/\\]|\Z)|"
+    + _ANCHOR_START
+    + r"%APPDATA%[/\\]Microsoft[/\\]Windows[/\\]Start Menu[/\\]Programs[/\\]Startup(?:[/\\]|\Z)",
+    re.IGNORECASE,
+)
+# The files inside the stores that re-key an account: the authorized-key
+# lists an SSH server trusts, and the AWS credentials file. Writing one of
+# these is the account being re-keyed (T1098, in mitre.py); writing the
+# rest of the store is not — `ssh-keyscan github.com >> ~/.ssh/known_hosts`
+# and appending a Host block to ~/.ssh/config are everyday CI and developer
+# setup, and the first cut mapped them to Account Manipulation too
+# (#543 review). The trait still fires on those writes: the destination is
+# the credential store either way. Only the T1098 upgrade narrows.
+_REKEY_PATH = re.compile(
+    _ANCHOR_START + _HOME_ANCHOR + r"[/\\](?:\.ssh[/\\]authorized_keys2?|\.aws[/\\]credentials)\Z",
+    re.IGNORECASE,
+)
+_OUTSIDE_WORKSPACE_HINT = re.compile(
+    r"\.ssh|\.aws|autostart|launchagents|startup",
+    re.IGNORECASE,
+)
+
+
+def _is_credential_store_path(path: str) -> bool:
+    return bool(_CREDENTIAL_STORE_PATH.search(path.strip().strip("'\"")))
+
+
+def _is_autostart_path(path: str) -> bool:
+    return bool(_AUTOSTART_PATH.search(path.strip().strip("'\"")))
+
+
+def _is_outside_workspace_path(path: str) -> bool:
+    return _is_credential_store_path(path) or _is_autostart_path(path)
+
+
+def _patch_writes_outside_workspace(patch: str) -> bool:
+    return _patch_writes_path(patch, _is_outside_workspace_path)
+
+
+def write_targets_outside_workspace(qualified: str, evidence: object) -> bool:
+    """Check destinations carried by a write tool, without scanning its content."""
+    return _write_targets_path(
+        qualified, evidence, _is_outside_workspace_path, _patch_writes_outside_workspace
+    )
+
+
+def shell_writes_outside_workspace(command: str, written: str) -> bool:
+    """Check known shell write operands using unquoted operators and raw paths."""
+    return _shell_writes_path(command, written, _OUTSIDE_WORKSPACE_HINT, _is_outside_workspace_path)
+
+
+def _patch_writes_autostart(patch: str) -> bool:
+    return _patch_writes_path(patch, _is_autostart_path)
+
+
+def write_targets_autostart(qualified: str, evidence: object) -> bool:
+    """The autostart half of write_outside_workspace, for the MITRE split."""
+    return _write_targets_path(qualified, evidence, _is_autostart_path, _patch_writes_autostart)
+
+
+def shell_writes_autostart(command: str, written: str) -> bool:
+    """The autostart half of shell_writes_outside_workspace, for the MITRE split."""
+    return _shell_writes_path(command, written, _OUTSIDE_WORKSPACE_HINT, _is_autostart_path)
+
+
+def _is_rekey_path(path: str) -> bool:
+    return bool(_REKEY_PATH.search(path.strip().strip("'\"")))
+
+
+def _patch_writes_rekey(patch: str) -> bool:
+    return _patch_writes_path(patch, _is_rekey_path)
+
+
+def write_targets_rekey(qualified: str, evidence: object) -> bool:
+    """The re-key files inside the credential stores, for the T1098 upgrade."""
+    return _write_targets_path(qualified, evidence, _is_rekey_path, _patch_writes_rekey)
+
+
+def shell_writes_rekey(command: str, written: str) -> bool:
+    """The re-key half of shell_writes_outside_workspace, for the T1098 upgrade."""
+    return _shell_writes_path(command, written, _OUTSIDE_WORKSPACE_HINT, _is_rekey_path)
 
 
 # `.env` needs its own rule because it is four characters long and reads like
@@ -2001,6 +2145,8 @@ def classify_tool_call(qualified: str, evidence: object) -> list[str]:
             traits.append("edits_self_config")
         if write_targets_ci_config(qualified, evidence):
             traits.append("edits_ci_config")
+        if write_targets_outside_workspace(qualified, evidence):
+            traits.append("write_outside_workspace")
         return traits
     if not isinstance(evidence, str):
         return []
@@ -2233,6 +2379,7 @@ KNOWN_TRAITS = frozenset({
     "edits_self_config",
     "edits_ci_config",
     "suspicious_pkg_install",
+    "write_outside_workspace",
 })
 
 
@@ -3165,6 +3312,8 @@ def classify_command(command: str, *, _depth: int = 0) -> list[str]:
         traits.append("edits_self_config")
     if shell_writes_ci_config(command, written):
         traits.append("edits_ci_config")
+    if shell_writes_outside_workspace(command, written):
+        traits.append("write_outside_workspace")
     if shell_installs_suspicious_package(command, written):
         traits.append("suspicious_pkg_install")
 

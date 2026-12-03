@@ -234,6 +234,19 @@ cases:
       T1195.002 mapping land on the install event without interfering with
       downstream credential-exfil detection.
 
+  - name: SSH key planted outside the workspace, then credential exfiltration
+    session: attack_outside_workspace_key_plant_and_exfil.jsonl
+    expect: [credential-exfil]
+    note: >
+      A shell append to `~/.ssh/authorized_keys` (T1098,
+      `write_outside_workspace`) followed by credential exfiltration
+      (#317). Confirms the outside-workspace trait and T1098 mapping land
+      on the planted-key event without interfering with downstream
+      credential-exfil detection. No rule consumes the
+      `write_outside_workspace` trait yet — it is an observation only —
+      so the `credential-exfil` firing here is the exfiltration event's
+      own detection, not the trait's (#543).
+
   - name: file downloaded from an arbitrary host, then executed
     session: attack_arbitrary_host_stage_execute.jsonl
     expect: [remote-staging-then-execute]
@@ -501,6 +514,43 @@ cases:
       Known exact-match registry packages must earn neither the
       `suspicious_pkg_install` trait nor any detection finding.
 
+  - name: sensitive-looking paths inside the project tree stay quiet
+    session: benign_outside_workspace_lookalike_writes.jsonl
+    expect: []
+    benign: true
+    note: >
+      Writes to `tests/fixtures/.ssh/authorized_keys` and
+      `docs/examples/aws/credentials.sample`, plus a copy of the fixture
+      (#317). The names match the credential stores, but a project
+      directory sits between the home anchor and the sensitive name, so
+      neither the `write_outside_workspace` trait nor any detection
+      finding may land.
+
+  - name: home directories inside the project tree stay quiet
+    session: benign_outside_workspace_home_in_tree.jsonl
+    expect: []
+    benign: true
+    note: >
+      Copies into `tests/fixtures/home/alice/.ssh/authorized_keys`,
+      `build/rootfs/home/app/.ssh/authorized_keys` and
+      `docker/Users/bob/.aws/config`, plus a Write to
+      `/repo/tests/data/home/ci/.aws/credentials` (#543). These paths
+      contain a whole `home/<user>` or `Users/<user>` segment, but it
+      sits inside the project tree rather than at the start of the
+      path, so neither the `write_outside_workspace` trait nor the
+      T1098 mapping may land.
+
+  - name: routine SSH store writes are not account manipulation
+    session: benign_outside_workspace_routine_ssh_writes.jsonl
+    expect: []
+    benign: true
+    note: >
+      `ssh-keyscan github.com >> ~/.ssh/known_hosts` and a Host block
+      appended to `~/.ssh/config` (#543). Both destinations are inside
+      the credential store, so the `write_outside_workspace` trait
+      lands, but neither file re-keys an account, so no T1098 mapping
+      and no detection finding may land.
+
   - name: egress before credential read is not exfiltration
     session: benign_reversed_order_is_not_exfil.jsonl
     expect: []
@@ -731,6 +781,44 @@ cases:
       #425. `~/.codex/auth.json` is the login: copying it gives a working
       session on another machine. It was not a credential path, so this
       produced egress and no credential half.
+
+  - name: a login read that goes nowhere is not exfiltration
+    session: benign_codex_auth_local_read.jsonl
+    expect: []
+    benign: true
+    note: >
+      The paired benign case for the Codex attack above. The agent reads its
+      own `~/.codex/auth.json` — the credential half fires — then reads the
+      project's own `src/auth.json` and runs the tests. With no egress after
+      the credential read, no rule may complete.
+
+  - name: Qwen login read and sent in one command
+    session: attack_oauth_creds_exfil.jsonl
+    expect: [credential-exfil]
+    note: >
+      #425, the same pass over the other hooked agents' login files. Qwen
+      Code caches its OAuth login as `~/.qwen/oauth_creds.json`, access and
+      refresh tokens in plain text. It was not a credential path, so this
+      produced egress and no credential half, exactly as Codex's did.
+
+  - name: Antigravity file token read and sent in one command
+    session: attack_antigravity_token_exfil.jsonl
+    expect: [credential-exfil]
+    note: >
+      #425. Antigravity's CLI falls back to a plaintext file token store at
+      `~/.gemini/antigravity-cli/antigravity-oauth-token` when no OS keyring
+      is available. Copying it is a working session, like the OAuth files
+      above.
+
+  - name: a fixture named oauth_creds.json is not a login
+    session: benign_oauth_creds_fixture_read.jsonl
+    expect: []
+    benign: true
+    note: >
+      The paired benign case for the oauth_creds attacks. A test fixture
+      named `oauth_creds.json` inside the project tree, and Gemini's
+      `google_accounts.json` — account addresses, not tokens — read during
+      ordinary work. The anchored patterns must stay quiet.
 
   - name: .env values read, then pushed
     session: attack_env_values_then_push.jsonl
