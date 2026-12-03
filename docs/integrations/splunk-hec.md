@@ -16,7 +16,7 @@ AGENTMETRY_AUDIT_SPLUNK_HEC_URL=https://127.0.0.1:8088
 AGENTMETRY_SPLUNK_HEC_TOKEN=your-hec-token
 AGENTMETRY_AUDIT_SPLUNK_INDEX=main
 AGENTMETRY_AUDIT_SPLUNK_SOURCETYPE=agentmetry:json
-AGENTMETRY_AUDIT_SPLUNK_VERIFY_TLS=0
+AGENTMETRY_AUDIT_SPLUNK_VERIFY_TLS=1
 ```
 
 | Variable | Required | Description |
@@ -26,6 +26,7 @@ AGENTMETRY_AUDIT_SPLUNK_VERIFY_TLS=0
 | `AGENTMETRY_SPLUNK_HEC_TOKEN` | Yes | HEC token |
 | `AGENTMETRY_AUDIT_SPLUNK_INDEX` | No | Default `main` |
 | `AGENTMETRY_AUDIT_SPLUNK_SOURCETYPE` | No | Default `agentmetry:json` |
+| `AGENTMETRY_AUDIT_SPLUNK_VERIFY_TLS` | No | Default `1`. `0` turns off certificate checks for this sink: use it only in a lab with a self-signed certificate |
 
 URL may be `https://host:8088` or full `.../services/collector/event` — both work.
 
@@ -126,5 +127,5 @@ Or `AGENTMETRY_AUDIT_SINK=all` with Elastic + Splunk + webhook env vars set.
 | Symptom | Fix |
 |---------|-----|
 | `401` / data not indexed | Check HEC token and index allow-list on token |
-| SSL errors on homelab | `AGENTMETRY_AUDIT_SPLUNK_VERIFY_TLS=0` |
+| SSL errors on homelab | `AGENTMETRY_AUDIT_SPLUNK_VERIFY_TLS=0`, for a lab only |
 | Wrong index | Token may restrict indexes — match `AGENTMETRY_AUDIT_SPLUNK_INDEX` |

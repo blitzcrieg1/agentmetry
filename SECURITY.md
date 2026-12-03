@@ -116,7 +116,7 @@ and on master; none of it is a periodic manual pass.
 | Data flow a linter cannot follow | CodeQL `security-extended`, Python and TypeScript | `codeql.yml` |
 | Vulnerable dependencies | `pip-audit --strict` on the full resolved tree | `ci.yml` |
 | Dependency currency | Dependabot, weekly, including GitHub Actions | `dependabot.yml` |
-| Detection accuracy | 57-case benchmark, fails on any miss or false positive | `ci.yml`, `release.yml` |
+| Detection accuracy | the detection benchmark over every corpus case (`agentmetry benchmark` prints the count), fails on any miss or false positive | `ci.yml` (through pytest), `release.yml` |
 | Packaging | wheel installed into a clean environment; `doctor` must report no FAIL | `release.yml` |
 | Publication | PyPI Trusted Publishing (OIDC). No API token exists to leak | `release.yml` |
 
@@ -133,6 +133,14 @@ next to it rather than a bare `noqa`, and the two rules disabled project-wide
 wrong, that is worth an issue.
 
 What this does **not** include, stated plainly: there is no third-party
-penetration test, no SOC 2, no signed release artifact, and no reproducible
-build. The MSI is unsigned. Those are real gaps, not oversights, and they are
-the honest answer to a security questionnaire that asks.
+penetration test, no SOC 2, and no reproducible build. PyPI holds Sigstore
+provenance from Trusted Publishing that ties each release file to
+`release.yml`, but nothing is signed with a key of our own: there is no GPG or
+Authenticode signature, and the MSI is unsigned. Those are real gaps, not
+oversights, and they are the honest answer to a security questionnaire that
+asks.
+
+## Cryptography
+
+Which algorithms Agentmetry uses, where, which of them a quantum computer would
+break, and what starts the migration: [docs/cryptography.md](docs/cryptography.md).
