@@ -596,7 +596,7 @@ CLOUD_API = re.compile(
     r"(?:if|then|do|!)\s+|"
     r"(?:uv|poetry|pipx)\s+run\s+|"
     r"(?:sudo|time|nice|nohup|env|xargs|uvx|pipx|command|exec|timeout)"
-    r"(?:\s+(?:-\S+|\d+|[A-Za-z_]\w*=\S+))*\s+|"
+    r"(?:\s+(?:-\S+|\d+))*\s+|"
     r"[A-Za-z_]\w*=\S+\s+)*(?:hf|huggingface-cli)(?=\s+[a-z])|"
     r"\baliyun\b|\btencentcloud\b|\bbce\b|\bossutil\b|\bcoscmd\b",
     re.IGNORECASE,
