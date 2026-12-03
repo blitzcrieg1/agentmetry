@@ -51,13 +51,15 @@ from agentmetry.core.scanner.injection import scan_tools_injection
 #: Terminal control characters stripped from MCP-server text before it is
 #: recorded in the trail or printed: a malicious server must not be able to
 #: rewrite an operator's terminal or forge log lines via the trail (#sunfire
-#: CWE-117). Mirrors core/diagnostics/mcp_inventory._CONTROL_CHARS.
-_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+#: CWE-117). Line breaks and tabs become one space. Mirrors
+#: core/diagnostics/mcp_inventory._CONTROL_CHARS and _LINE_BREAKS.
+_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+_LINE_BREAKS = re.compile(r"[\t\n\r\u2028\u2029]+")
 _MAX_REASON = 4096
 
 
 def _clean_server_text(value: Any) -> str:
-    return _CONTROL_CHARS.sub("", str(value))[:_MAX_REASON]
+    return _CONTROL_CHARS.sub("", _LINE_BREAKS.sub(" ", str(value)))[:_MAX_REASON]
 
 # Per-process session id — ties every tool call in this MCP connection together.
 _SESSION_ID = uuid.uuid4().hex
