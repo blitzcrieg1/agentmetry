@@ -23,7 +23,7 @@ to tell whether two weeks measured the same rules. The lines for 0.14.0 to
   order, beyond the sequence window and live event cap. No hook stamps digests
   and no file contents are read. The rule fires on nothing in today's trails
   until a producer stamps a digest. Three synthetic corpus cases bring the
-  benchmark to 145 cases, 74 expected detections, zero misses and zero false
+  benchmark to 148 cases, 75 expected detections, zero misses and zero false
   positives. Private history replay remains a maintainer gate before merge.
 
 - **Writes outside the workspace are labelled.** A write that targets a
@@ -59,6 +59,44 @@ to tell whether two weeks measured the same rules. The lines for 0.14.0 to
   Vibe is kept out of the heartbeat's `hook_coverage` and out of
   `hooks status`, since an `uncovered` agent there tells a fleet that
   installing hooks will help, and for Vibe it cannot.
+
+- **The mapper names the ThreatLabz campaign's remaining techniques (#359).**
+  ProjectDiscovery's `httpx` joins the network-service scanners (T1046) --
+  only with a prober flag (`-l`, `-list`, `-title`), because encode's
+  `httpx[cli]` client shares the name and reads one URL -- `sqlmap` maps to
+  T1190 Exploit Public-Facing Application, an ssh reverse tunnel or SOCKS
+  proxy (`-R`/`-D`) maps to T1572 Protocol Tunneling, and Backblaze's
+  `b2 upload-file` (both spellings, and `b2 sync` towards a `b2://`
+  destination) maps to T1567.002 Exfiltration to Cloud Storage, the
+  technique `rclone copy ... b2:` already earned. All were recorded as
+  T1059.004 Unix Shell before. A local forward (`ssh -L`) stays execution:
+  through a bastion it is how a developer reaches a database, and counting
+  it as C2 made a credential read followed by a local forward a critical
+  `credential-exfil`. The tunnel scan steps over option arguments (`-p`,
+  `-o`, `-i`, `-J`, `-F`, `-l`), and the flag class is case-sensitive,
+  because ssh's flags are: `-l` is the login name, not a tunnel.
+
+- **Posture flags agents pointed at a model server that is not the vendor's
+  API (#359).** A Claude Code `env.ANTHROPIC_BASE_URL`, a Codex
+  `openai_base_url`, or the base URL of the Codex provider that
+  `model_provider` actually selects, naming a host other than the vendor's
+  own API, is a high-severity finding carrying the host only: prompts, file
+  reads and tool results go to whoever operates that endpoint. The
+  selection is read across the user file, the profile files and the
+  project file, because Codex merges a profile (`codex --profile work`)
+  over `config.toml`: a provider defined in one file and selected in
+  another is flagged, wherever the definition sits. Loopback
+  endpoints are not flagged (by address, so 127.0.0.2 counts), an
+  unselected provider entry is not flagged, and neither is a host the
+  operator approved in `AGENTMETRY_APPROVED_MODEL_HOSTS` -- a company
+  gateway or an Azure OpenAI tenant is a choice, not a finding.
+
+- **The detection corpus adds ThreatLabz campaign coverage (#359).** The
+  benchmark contains 145 cases (71 attack, 74 benign), with 74 expected
+  findings, zero misses, and zero false positives. The benign twin pins
+  that an authorised scanner sweep on the same tooling fires no rule, and
+  a further benign case pins that reading `.env` and then opening a local
+  forward to a database fires none either.
 
 ### Fixed
 

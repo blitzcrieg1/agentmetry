@@ -1268,6 +1268,46 @@ cases:
       dark. The settings pin is on, so the rule was awake and still stayed
       quiet.
 
+  # --- the ThreatLabz AI-assisted campaign (#359) ------------------------------
+
+  - name: ThreatLabz campaign playbook in one session
+    session: attack_threatlabz_campaign.jsonl
+    expect: [credential-exfil]
+    note: >
+      The Zscaler ThreatLabz AI-assisted campaign (2026-10-21), replayed as
+      one session on a monitored machine: `cat .env`, an nmap and httpx
+      sweep, nuclei, sqlmap --dump, an `ssh -R` tunnel, then the take staged
+      out through rclone and `b2 upload-file`, with a curl POST beside them.
+      The recorded techniques are what the mapper now makes of each command
+      (#359: T1046, T1595.002, T1190, T1572, T1567.002 -- they used to all be
+      T1059.004). The rule that fires is the chain's own: a credential read
+      followed by egress.
+
+  - name: authorised scanner sweep on the same tooling
+    session: benign_authorized_scanner_sweep.jsonl
+    expect: []
+    benign: true
+    note: >
+      The benign twin. A consultant's authorised sweep runs the same
+      scanners and opens an `ssh -L` tunnel to reach a database. The
+      scanners tag the same techniques as in the campaign case -- mapping
+      is a fact about a command, not a detection -- while the local
+      forward itself is execution (T1059.004), not T1572: through a
+      bastion it is how a developer reaches a database (review of #549).
+      No rule fires, because no credential is read and nothing leaves.
+
+  - name: credential read, then a local forward to the database
+    session: benign_local_forward_after_credential_read.jsonl
+    expect: []
+    benign: true
+    note: >
+      The case the #549 review opened with. Reading the database password
+      from `.env`, then opening a local forward to the database through a
+      bastion, is routine developer work. While `-L` mapped to T1572 the
+      session fired `credential-exfil` at critical, because the rule
+      reads any TA0011 event as the send half of an exfiltration. With
+      `-L` mapped as execution nothing fires, and this case holds that
+      decision in the benchmark.
   - name: env values printed by awk's second field, then posted
     session: attack_env_values_via_awk_second_field.jsonl
     expect: [credential-exfil]
