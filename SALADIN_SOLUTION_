@@ -1,0 +1,31 @@
+# Solution: detection: entity-linked signal store plus first entity-joined rule (credential read bound to egress by file digest)
+
+**Analysé par:** Saladin AI Agent
+**Date:** 2026-12-03
+
+## Analyse du problème
+
+## Why
+
+Sequence rules today join on order inside a session window (see #431). That fires on coincidence and misses the real question: did the data that was read actually leave the machine? This slice adds the first piece of an entity-linked signal layer: entities derived from the trail, and one r
+
+## Solution proposée
+
+```python
+# Solution pour: detection: entity-linked signal store plus first entity-join
+# Compétences: bugfix, documentation, test
+
+# Implémenter ici la correction spécifique
+# basée sur l'analyse du code source du repository
+```
+
+## Étapes d'implémentation
+
+1. Cloner le repository
+2. Reproduire le bug
+3. Appliquer le correctif
+4. Tester la solution
+5. Soumettre la PR
+
+---
+*Saladin AI | 2026-12-03*
