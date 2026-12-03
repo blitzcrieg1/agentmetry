@@ -593,7 +593,7 @@ CLOUD_API = re.compile(
     # `pipx run`) and a shell keyword (`if`, `then`, `do`, `!`) all still
     # leave `hf` as the command word (review of #550).
     r"(?:^|[;&|(\n`])\s*(?:
-    r"(?:if|then|do|!)\s+|""
+    r"(?:if|then|do|!)\s+|"
     r"(?:uv|poetry|pipx)\s+run\s+|"
     r"(?:sudo|time|nice|nohup|env|xargs|uvx|pipx|command|exec|timeout)"
     r"(?:\s+(?:-\S+|\d+|[A-Za-z_]\w*=\S+))*\s+|"
