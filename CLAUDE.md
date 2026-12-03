@@ -76,10 +76,11 @@ run cannot pass". Whether to freeze again for a fresh four weeks or stop
 quoting the gate is the maintainer's decision and has not been made. Until it
 is, do not quote any green-week number as current.
 
-On 2026-12-02 #542 and #543 merged and moved master to `09c91226`, not yet
-released. A private replay of the dogfood trail through both changed no
-finding. #550 and #551, reviewed in the same batch, went back to the
-contributor with changes requested.
+On 2026-12-02 #542 and #543 merged and moved master to `09c91226`. On
+2026-12-03 #550 and #551 merged after review and moved master again,
+to `3f89f5d4`. None of the four is released yet. A private replay of the
+dogfood trail changed no finding at any step: through #542 and #543,
+through each of #550 and #551 alone, and through the two merged together.
 
 The recorder on the dogfood machine also sent no agent events from 2026-11-27
 to 2026-11-30: Codex last reached the trail at 2026-11-26 18:59 UTC, most
@@ -119,7 +120,7 @@ fingerprint has not moved before opening any PR that touches
 
 ```bash
 apps/orchestrator/.venv/Scripts/python.exe -c "from agentmetry.core.audit.dogfood import ruleset_fingerprint; print(ruleset_fingerprint()[:16])"
-# expect 09c91226ff36dbfe on master after #542 and #543 (2026-12-02, unreleased)
+# expect 3f89f5d43566f676 on master after #550 and #551 (2026-12-03, unreleased)
 # 0.22.0 shipped 12f089ec97f280a5
 ```
 
