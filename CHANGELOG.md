@@ -49,6 +49,30 @@ to tell whether two weeks measured the same rules. The lines for 0.14.0 to
   `hooks status`, since an `uncovered` agent there tells a fleet that
   installing hooks will help, and for Vibe it cannot.
 
+### Fixed
+
+- **The #329 false-positive shapes hold in their other spellings.** A file
+  named `hf` copied by `cp` was read as the Hugging Face CLI; the trait is
+  anchored to the start of a stage, past wrappers like `sudo` and `uvx`.
+  A quoted PowerShell state target (`Remove-Item 'Env:\X'`,
+  `-Confirm:$false`) counted as a deletion, because the masked view blanks
+  the quotes the exemption needs; it is judged on the raw text now. The
+  names-only `.env` spellings are covered whole: `sed -n 's/=.*//p'`,
+  `grep -o` with a pattern ending at `=`, a direct `awk -F= '{print $1}'`
+  with no pipe, and a `-f1,1` field list. Text written into a file by
+  `echo`, `printf` or a PowerShell content cmdlet no longer earns
+  `credential_access`/`private_key` from the paths it names. The same pass
+  closes the mirror image: a flag carrying its value (`awk -F=`,
+  `head -n 5`, `grep --color=never`) stopped the `.env` pattern before it
+  reached the file, so `awk -F= '{print $2}' .env` printed every value and
+  matched nothing. The anchor also covers a wrapper's own flags and
+  arguments (`sudo -E`, `timeout 60`), two-word runners (`uv run`,
+  `poetry run`, `pipx run`) and shell keywords (`if`, `then`, `do`, `!`);
+  and a `grep -o` pattern is names-only only when nothing before its final
+  `=` can match `=` itself, so `'^[A-Z_]+=.*='` still reads values.
+  Corpus: six cases added (140 total, 71 expected
+  findings, zero misses, zero false positives).
+
 ### Security
 
 These came from an automated security scan of this repository on

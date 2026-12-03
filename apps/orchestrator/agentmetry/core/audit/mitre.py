@@ -190,6 +190,7 @@ from agentmetry.core.audit.detection.traits import (  # noqa: E402
     mask_env_names_only,
     mask_key_listings,
     mask_prose_flags,
+    mask_written_content,
     env_dump_view,
     mask_literals,
     shell_installs_suspicious_package,
@@ -444,6 +445,9 @@ def get_mitre_mapping(
                 ),
                 shell,
             )
+            # Text the command writes into a file is content, not a path it
+            # opens (#329, shape 4), as in classify_command.
+            listed = mask_written_content(listed, shell)
         if PRIVATE_KEY_PATH.search(listed):
             return _PRIVATE_KEY
         if kind == "read":

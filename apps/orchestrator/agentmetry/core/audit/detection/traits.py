@@ -375,7 +375,7 @@ _PS_STATE_ITEM = r"(?:env|variable|function|alias):[^\s,;|&]*"
 _PS_STATE_ONLY = (
     r"(?!\s+(?:-[\w:]+\s+)*" + _PS_STATE_ITEM
     + r"(?:\s*,\s*" + _PS_STATE_ITEM + r")*"
-    + r"(?:\s+-[\w:]+(?:\s+[A-Za-z$][\w$]*)?)*\s*(?:$|[;|&\r\n]))"
+    + r"(?:\s+-[\w:]+(?::\$?[\w.]+)?(?:\s+[A-Za-z$][\w$]*)?)*\s*(?:$|[;|&\r\n]))"
 )
 
 # `bash: rm -rf build/` is a deletion even though the tool is named "Bash".
@@ -483,9 +483,82 @@ def env_dump_view(written: str, raw: str | None = None) -> str:
     return view if out is None else "".join(out)
 
 
-def is_delete_command(written: str) -> bool:
+# The state-only exemption above reads the masked view, where a quoted target
+# is blank: `Remove-Item 'Env:\SOME_VAR'` is the ordinary PowerShell spelling,
+# and the mask left nothing for the lookahead to exempt, so it counted as a
+# deletion (#329, shape 2). Judged in the raw text instead, the way
+# `env_dump_view` judges a listing: an invocation counts as unsetting shell
+# state when every target it names, quoted or not, sits on a state drive.
+# Flags that take a value are skipped over, and `-Path:`/`-LiteralPath:` name
+# their target inline. An invocation naming no target (a pipeline feeds it) is
+# left to `mask_state_pipe_removal`.
+_PS_REMOVE_VERB = re.compile(r"\b(?:remove-item|ri|rm)\b", re.IGNORECASE)
+_PS_STATE_DRIVE = re.compile(r"(?:env|variable|function|alias):", re.IGNORECASE)
+_PS_REMOVE_VALUE_FLAGS = frozenset({
+    "path", "literalpath", "erroraction", "errorvariable", "warningaction",
+    "warningvariable", "informationaction", "informationvariable",
+    "outvariable", "outbuffer", "pipelinevariable", "exclude", "include",
+    "filter", "credential",
+})
+_PS_REMOVE_TARGET_FLAGS = frozenset({"path", "literalpath"})
+
+
+def _ps_removal_targets(raw: str, start: int, end: int) -> list[str]:
+    """The targets one Remove-Item invocation names, flags and values skipped."""
+    targets: list[str] = []
+    tokens = [raw[s:e] for s, e in _tokens(raw, start, end)]
+    i = 0
+    while i < len(tokens):
+        token = tokens[i]
+        if token.startswith("-") and len(token) > 1 and not token[1].isdigit():
+            name, sep, attached = token.lstrip("-").partition(":")
+            if not sep:
+                name, sep, attached = token.lstrip("-").partition("=")
+            name = name.lower()
+            if name in _PS_REMOVE_TARGET_FLAGS:
+                if sep:
+                    targets.extend(p for p in attached.split(",") if p)
+                elif i + 1 < len(tokens):
+                    i += 1  # `-LiteralPath Env:\X`: the value is the target
+                    targets.extend(
+                        p for p in tokens[i].strip("'\"").split(",") if p
+                    )
+            elif not sep and name in _PS_REMOVE_VALUE_FLAGS and i + 1 < len(tokens):
+                i += 1  # the flag's value is not a target
+            i += 1
+            continue
+        targets.extend(p for p in token.strip("'\"").split(",") if p)
+        i += 1
+    return targets
+
+
+def mask_state_only_removals(view: str, raw: str | None = None) -> str:
+    """Blank Remove-Item invocations that only unset shell state (see above)."""
+    view = view or ""
+    source = raw if raw is not None and len(raw) == len(view) else view
+    out: list[str] | None = None
+    for match in _PS_REMOVE_VERB.finditer(source):
+        end = len(source)
+        for sep in _COMMAND_SEPARATORS.finditer(source, match.end()):
+            end = sep.start()
+            break
+        pipe = source.find("|", match.end(), end)
+        if pipe != -1:
+            end = pipe
+        targets = _ps_removal_targets(source, match.end(), end)
+        if targets and all(_PS_STATE_DRIVE.match(t.strip("'\"")) for t in targets):
+            if out is None:
+                out = list(view)
+            for i in range(match.start(), end):
+                if out[i] != "\n":
+                    out[i] = " "
+    return view if out is None else "".join(out)
+
+
+def is_delete_command(written: str, raw: str | None = None) -> bool:
     """A deletion of data, read from the masked command words."""
-    return bool(DELETE_COMMAND.search(mask_state_pipe_removal(written)))
+    view = mask_state_only_removals(mask_state_pipe_removal(written), raw)
+    return bool(DELETE_COMMAND.search(view))
 
 # Content an outsider can author (gh issues/PRs, git fetch) — ADI provenance.
 UNTRUSTED_INPUT_COMMAND = re.compile(
@@ -510,8 +583,21 @@ CLOUD_API = re.compile(
     # A command, not a word. `\bhf\b` matched the first segment of a directory
     # called `hf-render`, so a build step that copied into it earned cloud_api
     # and completed a critical (#329, shape 1). The CLI is followed by a
-    # subcommand; a path segment is followed by `-`, `/` or `.`.
-    r"(?:^|[\s;&|(])(?:hf|huggingface-cli)(?=\s+[a-z])|"
+    # subcommand; a path segment is followed by `-`, `/` or `.`. Anchored to
+    # the start of a stage, past the wrappers that can precede a command word
+    # (`sudo`, `env`, a runner like `uvx`, an assignment), because a file
+    # *named* `hf` is an argument like any other: `cp hf output.txt` copied a
+    # file, and the any-whitespace anchor read it as the CLI (#329, shape 1).
+    # A wrapper's own flags and arguments do not change the command either:
+    # `sudo -E`, `timeout 60`, a two-word runner (`uv run`, `poetry run`,
+    # `pipx run`) and a shell keyword (`if`, `then`, `do`, `!`) all still
+    # leave `hf` as the command word (review of #550).
+    r"(?:^|[;&|(\n`])\s*(?:"
+    r"(?:if|then|do|!)\s+|"
+    r"(?:uv|poetry|pipx)\s+run\s+|"
+    r"(?:sudo|time|nice|nohup|env|xargs|uvx|pipx|command|exec|timeout)"
+    r"(?:\s+(?:-\S+|\d+))*\s+|"
+    r"[A-Za-z_]\w*=\S+\s+)*(?:hf|huggingface-cli)(?=\s+[a-z])|"
     r"\baliyun\b|\btencentcloud\b|\bbce\b|\bossutil\b|\bcoscmd\b",
     re.IGNORECASE,
 )
@@ -956,7 +1042,11 @@ ENV_FILE = re.compile(
     r"\b(?:cat|bat|less|more|head|tail|type|source|export|dotenv|load_dotenv|"
     r"get-content|gc|cp|mv|scp|rsync|base64|xxd|od|strings|"
     r"grep|rg|ag|awk|sed|nano|vim|vi|emacs|code|open|start)"
-    r"\s+(?:-[-\w]+\s+)*\.env" + _ENV_PLACEHOLDER + r"(?:\.[A-Za-z0-9_-]+)?\b|"
+    # A flag, plus the value it carries when it carries one separately
+    # (`head -n 5`), attached (`awk -F=`, `grep --color=never`) or both.
+    # The old `-[-\w]+` stopped at the `=`, so `awk -F= '{print $2}' .env`
+    # printed every value and matched nothing.
+    r"\s+(?:-\S+\s+(?:[^\s-]\S*\s+)?)*\.env" + _ENV_PLACEHOLDER + r"(?:\.[A-Za-z0-9_-]+)?\b|"
     r"^[ \t\r\f\v]*\.env" + _ENV_PLACEHOLDER + r"(?:\.[A-Za-z0-9_-]+)?\b",
     re.IGNORECASE | re.MULTILINE,
 )
@@ -1987,10 +2077,33 @@ def lists_key_folder(text: str) -> bool:
 # 8 KiB of a command (CLASSIFY_MAX_LEN, 0.10.4).
 _ENV_MENTION = re.compile(r"\.env\b", re.IGNORECASE)
 _CUT_DELIM_EQ = re.compile(r"-d\s*['\"]?=")
-_CUT_FIELD_ONE = re.compile(r"-f\s*1(?![\d,-])")
+# A field list of nothing but 1s (`-f1,1`) still prints only the first field.
+_CUT_FIELD_ONE = re.compile(r"-f\s*1(?:\s*,\s*1)*(?![\d,-])")
 _AWK_SEP_EQ = re.compile(r"-F\s*['\"]?=")
 _AWK_PRINT_FIRST = re.compile(r"\{\s*print\s+\$1\s*\}")
 _COMMAND_SEPARATORS = re.compile(r"[\n;&]")
+
+
+_SED_DROPS_VALUE = re.compile(r"s/=.*//")
+
+
+def _grep_pattern_stops_at_name(pattern: str) -> bool:
+    """Does a `grep -o` pattern print only the name and the `=`?
+
+    The match ends at the pattern's final `=`, so anything before it that can
+    itself match `=` lets the match run on into the value: `grep -oE
+    '^[A-Z_]+=.*='` prints the whole value for a base64 secret with padding
+    (#329). A pattern is names-only only when nothing before that final `=`
+    can match one: no `.`, no `\\S`, no negated class.
+    """
+    tail = pattern.rstrip(")$")
+    if not tail.endswith("="):
+        return False
+    before = tail[:-1]
+    if r"\S" in before:
+        return False
+    unescaped = re.sub(r"\\.", "", before)
+    return "." not in unescaped and "[^" not in unescaped
 
 
 def _names_only_stage(stage: str) -> bool:
@@ -2001,6 +2114,29 @@ def _names_only_stage(stage: str) -> bool:
         return bool(_CUT_DELIM_EQ.search(words) and _CUT_FIELD_ONE.search(words))
     if lowered.startswith("awk") and words[3:4].isspace():
         return bool(_AWK_SEP_EQ.search(words) and _AWK_PRINT_FIRST.search(words))
+    if words[:3].lower() == "sed" and words[3:4].isspace():
+        # `sed -n 's/=.*//p'` deletes each value where it stands and prints
+        # what is left, which is the name.
+        return bool(_SED_DROPS_VALUE.search(words))
+    tokens = _tokens(stage, 0, len(stage))
+    verb, after = _stage_verb(stage, tokens)
+    if verb in _SILENT_MATCH_VERBS:
+        # `grep -o "^[A-Z_]+=" file` prints the name and the separator and no
+        # value: shape 7's listing with the file named in the same stage.
+        rest = tokens[after:]
+        clusters = [
+            stage[s:e] for s, e in rest
+            if stage[s:e].startswith("-") and not stage[s:e].startswith("--")
+        ]
+        longs = {stage[s:e].split("=", 1)[0] for s, e in rest if stage[s:e].startswith("--")}
+        letters = "".join(c[1:] for c in clusters)
+        if "o" in letters or "--only-matching" in longs:
+            patterns = [
+                stage[s:e].strip("'\"") for s, e in _pattern_spans(stage, verb, rest)
+            ]
+            return bool(patterns) and all(
+                _grep_pattern_stops_at_name(p) for p in patterns
+            )
     return False
 
 
@@ -2019,18 +2155,78 @@ def mask_env_names_only(view: str, raw: str | None = None) -> str:
     bounds = [m.start() for m in _COMMAND_SEPARATORS.finditer(source)] + [len(source)]
     for end in bounds:
         chunk = source[start:end]
-        if "|" in chunk and _ENV_MENTION.search(chunk):
+        if _ENV_MENTION.search(chunk):
             offsets, pos = [], start
             for stage in chunk.split("|"):
                 offsets.append((pos, pos + len(stage)))
                 pos += len(stage) + 1
-            for (a0, a1), (b0, b1) in zip(offsets, offsets[1:], strict=False):
-                if _ENV_MENTION.search(source, a0, a1) and _names_only_stage(source[b0:b1]):
+            for idx, (a0, a1) in enumerate(offsets):
+                span: tuple[int, int] | None = None
+                if not _ENV_MENTION.search(source, a0, a1):
+                    continue
+                if _names_only_stage(source[a0:a1]):
+                    # The reader itself keeps only the names: `awk -F=
+                    # '{print $1}' .env` with no pipe around it.
+                    span = (a0, a1)
+                elif idx + 1 < len(offsets):
+                    b0, b1 = offsets[idx + 1]
+                    if _names_only_stage(source[b0:b1]):
+                        span = (a0, b1)
+                if span is not None:
                     if out is None:
                         out = list(view)
-                    for i in range(a0, b1):
+                    for i in range(span[0], span[1]):
                         out[i] = " "
         start = end + 1
+    return view if out is None else "".join(out)
+
+
+# ----------------------------------------------------------------------
+# Text a command writes into a file is content, not a path it opens.
+#
+# Shape 4 was fixed for file tools by judging a call by its kind, but the
+# shell spells the same write with the path inside the text it writes:
+# `echo "Get-Content ~/.ssh/id_ed25519" > tests/attacks.ps1` earned
+# `private_key` from the string it was putting into a test script, and
+# `Set-Content -Value "Get-Content ~/.ssh/id_rsa"` the same. The path rules
+# read the `literal` view, which keeps double quotes because
+# `cat "$HOME/.aws/credentials"` is a real read, so the quoted arguments of
+# the verbs whose job is to write text -- `echo`/`printf` redirected into a
+# file, and PowerShell's content cmdlets -- are blanked here, for the path
+# rules only. A quoted span holding `$(` or a backtick is left alone: the
+# shell expands it, so `echo "$(cat ~/.ssh/id_rsa)" > loot` really does read
+# the key on its way into the file.
+# ----------------------------------------------------------------------
+
+_PS_CONTENT_VERBS = frozenset({"set-content", "add-content", "out-file"})
+_DQ_SPAN = re.compile(r'"(?:[^"\\]|\\.)*"')
+
+
+def mask_written_content(view: str, raw: str | None = None) -> str:
+    """Blank quoted text a command writes into a file (see above)."""
+    view = view or ""
+    if raw is None or len(raw) != len(view):
+        return view
+    out: list[str] | None = None
+    full = mask_literals(raw)
+    for pipeline in _pipelines(full):
+        for a0, a1 in pipeline:
+            tokens = _tokens(raw, a0, a1)
+            verb, _ = _stage_verb(raw, tokens)
+            if verb in ("echo", "printf"):
+                if ">" not in full[a0:a1]:
+                    continue
+            elif verb not in _PS_CONTENT_VERBS:
+                continue
+            for match in _DQ_SPAN.finditer(raw, a0, a1):
+                text = match.group(0)
+                if "$(" in text or "`" in text:
+                    continue
+                if out is None:
+                    out = list(view)
+                for i in range(match.start(), match.end()):
+                    if out[i] != "\n":
+                        out[i] = " "
     return view if out is None else "".join(out)
 
 
@@ -3189,6 +3385,9 @@ def classify_command(command: str, *, _depth: int = 0) -> list[str]:
         spoken,
     )
     env_literal = mask_env_names_only(path_literal, spoken)
+    # Path rules only: text a command writes into a file is content, not a
+    # path it opens (#329, shape 4 in its shell spelling).
+    content_literal = mask_written_content(env_literal, spoken)
     # Only the outer command is decoded. The payload is classified once.
     decode_kind = _decode_pipe_kind(written) if _depth == 0 else None
 
@@ -3231,7 +3430,7 @@ def classify_command(command: str, *, _depth: int = 0) -> list[str]:
         cradle or RISKY_EXEC_AFTER_STAGING.search(written) or decode_kind
     ):
         traits.append("risky_exec")
-    if is_delete_command(written) or DESTROY_COMMAND.search(written):
+    if is_delete_command(written, spoken) or DESTROY_COMMAND.search(written):
         traits.append("delete_cmd")
     if UNTRUSTED_INPUT_COMMAND.search(written):
         traits.append("untrusted_input")
@@ -3251,7 +3450,7 @@ def classify_command(command: str, *, _depth: int = 0) -> list[str]:
         and not issuer_bound(spoken, written)
     )
     file_read = bool(
-        CREDENTIAL_PATH.search(path_literal)
+        CREDENTIAL_PATH.search(content_literal)
         or ENV_FILE.search(env_literal)
         or ENV_FILE_SENT.search(written)
     )
@@ -3271,13 +3470,13 @@ def classify_command(command: str, *, _depth: int = 0) -> list[str]:
             file_read
             and ENV_LOAD.search(written)
             and not token_used
-            and not CREDENTIAL_PATH.search(path_literal)
+            and not CREDENTIAL_PATH.search(content_literal)
             and not CREDENTIAL_ENV_DUMP.search(env_dump_view(written, spoken))
             and not CREDENTIAL_CLI.search(written)
             and not _READS_CREDENTIAL_FILE.search(written)
         ):
             traits.append("credential_env_load")
-    if PRIVATE_KEY_PATH.search(path_literal):
+    if PRIVATE_KEY_PATH.search(content_literal):
         traits.append("private_key")
     if shell_writes_self_config(command, written):
         traits.append("edits_self_config")
