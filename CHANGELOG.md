@@ -133,6 +133,7 @@ to tell whether two weeks measured the same rules. The lines for 0.14.0 to
   `=` can match `=` itself, so `'^[A-Z_]+=.*='` still reads values.
   Corpus: six cases added (140 total, 71 expected
   findings, zero misses, zero false positives).
+
 - **A setup-script `export` of a token no longer opens the cloud-CLI
   sequence.** `export HF_TOKEN=...` followed by `hf upload` fired
   `credential-read-then-cloud-api` at critical, the mirror image of the
