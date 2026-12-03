@@ -32,6 +32,12 @@ replayed, because injecting a week-old tool call into today's correlation window
 produces false sequences, which is worse than a gap. They are moved to
 `hook-spool.expired.jsonl` rather than deleted. A gap in an audit trail is a fact
 about the audit trail, and this product does not get to quietly forget one.
+
+The same holds for a row without a valid signature. It is not replayed, because
+in a machine-wide install anyone can append to the spool, but it is moved to
+`hook-spool.rejected.jsonl` rather than deleted with the rotated file. Hooks
+from a runtime older than spool signing write unsigned rows, so the events an
+upgrade window spools land there, not nowhere.
 """
 
 from __future__ import annotations
@@ -106,6 +112,11 @@ def spool_path() -> Path:
 def expired_path(path: Path | None = None) -> Path:
     target = path or spool_path()
     return target.with_name("hook-spool.expired.jsonl")
+
+
+def rejected_path(path: Path | None = None) -> Path:
+    target = path or spool_path()
+    return target.with_name("hook-spool.rejected.jsonl")
 
 
 def _draining_glob(path: Path) -> str:
@@ -220,25 +231,30 @@ def read_spool(path: Path | None = None) -> tuple[list[dict[str, Any]], int]:
     does not verify signatures; only a drain admits payloads to the trail.
     """
     target = path or spool_path()
-    payloads, expired, corrupt = _parse_file(target, verify=False)
+    payloads, expired, _rejected, corrupt = _parse_file(target, verify=False)
     return payloads, len(expired) + corrupt
 
 
-def _parse_file(target: Path, *, verify: bool = True) -> tuple[list[dict[str, Any]], list[str], int]:
-    """(replayable payloads, raw expired lines, corrupt line count).
+def _parse_file(
+    target: Path, *, verify: bool = True
+) -> tuple[list[dict[str, Any]], list[str], list[str], int]:
+    """(replayable payloads, raw expired lines, raw rejected lines, corrupt count).
 
     With `verify` (the drain path), a row is replayable only if it carries a
     valid HMAC signature from a hook holding the install token. In a
     machine-wide install the spool directory is writable by every local user,
-    so an unsigned row is an attempt to forge audit events, not a payload.
+    so an unsigned row may be an attempt to forge audit events. It may also be
+    a real event from a hook that predates signing, so it is returned for
+    quarantine, never replayed and never silently dropped.
     """
     if not target.is_file():
-        return [], [], 0
+        return [], [], [], 0
 
     key = api_token.signing_key() if verify else b""
     now = datetime.now(timezone.utc)
     payloads: list[dict[str, Any]] = []
     expired: list[str] = []
+    rejected: list[str] = []
     corrupt = 0
     try:
         with target.open("r", encoding="utf-8", errors="replace") as fh:
@@ -258,10 +274,7 @@ def _parse_file(target: Path, *, verify: bool = True) -> tuple[list[dict[str, An
                     corrupt += 1
                     continue
                 if verify and not spool_row_valid(row, key):
-                    logger.warning(
-                        "Hook spool: rejecting unsigned or badly signed row in %s", target
-                    )
-                    corrupt += 1
+                    rejected.append(stripped)
                     continue
                 payload = row.get("payload")
                 if not isinstance(payload, dict):
@@ -283,8 +296,8 @@ def _parse_file(target: Path, *, verify: bool = True) -> tuple[list[dict[str, An
                 payloads.append(payload)
     except OSError:
         logger.exception("Could not read hook spool at %s", target)
-        return [], [], corrupt
-    return payloads, expired, corrupt
+        return [], [], [], corrupt
+    return payloads, expired, rejected, corrupt
 
 
 # ----------------------------------------------------------------------
@@ -316,11 +329,11 @@ def _rotate(path: Path) -> Path | None:
     return None
 
 
-def _quarantine(lines: list[str], *, path: Path) -> int:
-    """Append expired raw lines to the quarantine file. Never deletes."""
+def _quarantine(lines: list[str], *, path: Path, target: Path | None = None) -> int:
+    """Append raw lines to a quarantine file (expired by default). Never deletes."""
     if not lines:
         return 0
-    target = expired_path(path)
+    target = target or expired_path(path)
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         with target.open("a", encoding="utf-8") as fh:
@@ -328,7 +341,7 @@ def _quarantine(lines: list[str], *, path: Path) -> int:
                 fh.write(line + "\n")
     except OSError:
         logger.exception(
-            "Could not quarantine %d expired spool payload(s) to %s; keeping them "
+            "Could not quarantine %d spool row(s) to %s; keeping them "
             "in place rather than dropping them",
             len(lines),
             target,
@@ -340,8 +353,18 @@ def _quarantine(lines: list[str], *, path: Path) -> int:
 async def _drain_one(target: Path) -> dict[str, int]:
     from agentmetry.core.audit.ingest import ingest_external_event
 
-    payloads, expired, corrupt = _parse_file(target)
+    payloads, expired, rejected, corrupt = _parse_file(target)
     quarantined = _quarantine(expired, path=target)
+    kept_rejected = _quarantine(rejected, path=target, target=rejected_path(target))
+    if rejected:
+        logger.warning(
+            "Hook spool: %d row(s) in %s carry no valid signature and were not "
+            "replayed; moved to %s. A hook from a runtime older than spool "
+            "signing writes unsigned rows, and so does anyone forging events",
+            len(rejected),
+            target,
+            rejected_path(target),
+        )
 
     replayed = 0
     failed = 0
@@ -353,16 +376,16 @@ async def _drain_one(target: Path) -> dict[str, int]:
             failed += 1
 
     # Only let go of the rotated file once every payload in it is accounted for.
-    # Expired payloads count as accounted for exactly when they reached
+    # Expired and rejected rows count as accounted for exactly when they reached
     # quarantine; if that write failed, keep the file.
-    if failed == 0 and quarantined == len(expired):
+    if failed == 0 and quarantined == len(expired) and kept_rejected == len(rejected):
         _remove(target)
     else:
         logger.warning(
-            "Hook spool: %d payload(s) failed to replay and %d expired payload(s) "
-            "could not be quarantined; keeping %s",
+            "Hook spool: %d payload(s) failed to replay and %d row(s) could not "
+            "be quarantined; keeping %s",
             failed,
-            len(expired) - quarantined,
+            (len(expired) - quarantined) + (len(rejected) - kept_rejected),
             target,
         )
 
@@ -370,6 +393,7 @@ async def _drain_one(target: Path) -> dict[str, int]:
         "replayed": replayed,
         "failed": failed,
         "expired": quarantined,
+        "rejected": kept_rejected,
         "corrupt": corrupt,
     }
 
@@ -389,7 +413,7 @@ async def drain_spool(path: Path | None = None) -> dict[str, int]:
 
     if _drain_lock.locked():
         logger.debug("Hook spool drain already in progress; skipping this pass")
-        return {"replayed": 0, "failed": 0, "expired": 0, "corrupt": 0, "skipped": 1}
+        return {"replayed": 0, "failed": 0, "expired": 0, "rejected": 0, "corrupt": 0, "skipped": 1}
 
     async with _drain_lock:
         pending = _pending_files(target)
@@ -397,7 +421,7 @@ async def drain_spool(path: Path | None = None) -> dict[str, int]:
         if rotated is not None:
             pending.append(rotated)
 
-        totals = {"replayed": 0, "failed": 0, "expired": 0, "corrupt": 0}
+        totals = {"replayed": 0, "failed": 0, "expired": 0, "rejected": 0, "corrupt": 0}
         for candidate in pending:
             result = await _drain_one(candidate)
             for key in totals:
@@ -405,10 +429,11 @@ async def drain_spool(path: Path | None = None) -> dict[str, int]:
 
         if any(totals.values()):
             logger.info(
-                "Hook spool drained: %d replayed, %d failed, %d expired, %d corrupt",
+                "Hook spool drained: %d replayed, %d failed, %d expired, %d rejected, %d corrupt",
                 totals["replayed"],
                 totals["failed"],
                 totals["expired"],
+                totals["rejected"],
                 totals["corrupt"],
             )
         return totals

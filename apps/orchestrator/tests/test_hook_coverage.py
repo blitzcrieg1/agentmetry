@@ -25,7 +25,7 @@ from agentmetry.core.diagnostics import hook_coverage
 def home(tmp_path, monkeypatch):
     """An empty home: every agent absent until the test installs one."""
     monkeypatch.setattr(hook_coverage.Path, "home", staticmethod(lambda: tmp_path))
-    for var in ("QWEN_HOME", "KIMI_CODE_HOME"):
+    for var in ("QWEN_HOME", "KIMI_CODE_HOME", "VIBE_HOME"):
         monkeypatch.delenv(var, raising=False)
     return tmp_path
 
@@ -309,3 +309,69 @@ def test_hooks_status_exit_codes_are_the_deployment_contract(home, monkeypatch, 
     # subsystem exists to prevent; reporting it as remediable would loop a
     # remediation forever against something installing hooks cannot fix.
     assert _hooks_status() == 2
+
+
+# ----------------------------------------------------------------------
+# present, and nothing here can record it
+# ----------------------------------------------------------------------
+
+
+def _install_vibe(root, marker="config.toml"):
+    root.mkdir(parents=True, exist_ok=True)
+    (root / marker).write_text("", encoding="utf-8")
+    return root
+
+
+def test_vibe_on_the_machine_is_named_as_unrecordable(home):
+    """Vibe ran a 25-agent review on the dogfood machine and the trail held
+    nothing from it, while every coverage line stayed quiet."""
+    _install_vibe(home / ".vibe")
+    assert [a.surface.name for a in hook_coverage.unrecordable()] == ["vibe"]
+
+
+def test_vibe_is_not_a_coverage_surface(home):
+    """`uncovered` degrades the beat and makes `hooks status` exit 1, which
+    promises a fix that does not exist for an agent with no adapter."""
+    _install_vibe(home / ".vibe")
+    assert "vibe" not in hook_coverage.coverage()
+    assert "vibe" not in {s.name for s in hook_coverage.SURFACES}
+
+
+def test_vibe_does_not_degrade_the_beat_or_the_deployment_contract(home):
+    from agentmetry.cli import _hooks_status
+
+    _install(home, ".cursor", "hooks.json")
+    _install_vibe(home / ".vibe")
+    event = heartbeat.build_heartbeat_event("2026-12-02T10:00:00+00:00")
+    assert event["action"]["outcome"] == "success"
+    assert _hooks_status() == 0, "remediation would rerun an install that cannot help"
+
+
+def test_a_bare_dot_vibe_directory_is_not_vibe(home):
+    """`.vibe` is a generic name. Vibe's own files are the presence signal."""
+    (home / ".vibe").mkdir()
+    assert hook_coverage.unrecordable() == []
+
+
+def test_vibe_history_alone_counts_as_presence(home):
+    _install_vibe(home / ".vibe", marker="vibehistory")
+    assert [a.surface.name for a in hook_coverage.unrecordable()] == ["vibe"]
+
+
+def test_vibe_home_is_honoured(home, monkeypatch, tmp_path):
+    elsewhere = _install_vibe(tmp_path / "elsewhere" / "vibe-state")
+    monkeypatch.setenv("VIBE_HOME", str(elsewhere))
+    found = hook_coverage.unrecordable()
+    assert [a.surface.name for a in found] == ["vibe"]
+    assert found[0].surface.directory() == elsewhere
+
+
+def test_a_blind_service_profile_claims_nothing_about_vibe(monkeypatch):
+    monkeypatch.setattr(hook_coverage, "profile_blind", lambda: True)
+    assert hook_coverage.unrecordable() == []
+
+
+def test_every_unrecordable_agent_names_where_support_is_tracked():
+    for agent in hook_coverage.UNRECORDABLE:
+        assert agent.tracking.startswith("https://github.com/blitzcrieg1/agentmetry/issues/")
+        assert agent.surface.presence, "a directory name alone is not presence"

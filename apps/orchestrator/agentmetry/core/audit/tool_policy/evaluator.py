@@ -2,6 +2,7 @@ import fnmatch
 import json
 import logging
 import re
+from collections.abc import Sequence
 from typing import Any
 
 from .loader import load_tool_policy
@@ -42,9 +43,15 @@ def _tool_matches(pattern: str, qualified: str) -> bool:
 
 
 _COMMAND_KEYS = ("command", "cmd", "script", "CommandLine")
-# Mirrors extract_command in scripts/agentmetry_ingest.py, so a policy can target
-# a file path (agent config, hooks) and not only a shell string.
-_PATH_KEYS = ("path", "filepath", "file_path", "AbsolutePath", "TargetFile", "target_path")
+# Mirrors _SCRIPT_PATH_KEYS in hooks/ingest.py, so a policy can target a file
+# path (agent config, hooks) and not only a shell string. The hook already read
+# `target_file` and `filePath` as paths and this list did not, so a write
+# carrying its path under either gave a deny rule no string at all and,
+# failing closed, was blocked whatever its path.
+_PATH_KEYS = (
+    "path", "filepath", "file_path", "filePath", "AbsolutePath",
+    "TargetFile", "target_path", "target_file",
+)
 
 
 def _nested_arg_containers(hook_data: dict[str, Any]) -> tuple[list[dict[str, Any]], str]:
@@ -104,52 +111,63 @@ def _deep_command_values(node: Any, depth: int = 0, budget: list[int] | None = N
     return found
 
 
-def _extract_command(hook_data: dict[str, Any] | str, qualified: str = "") -> str:
+def _candidates(hook_data: dict[str, Any] | str, qualified: str = "") -> list[str]:
+    """Every string a rule may need to see, most command-like first.
+
+    A deny rule is judged on all of them. Judging it on the first one alone
+    let one extra argument stand in front of the real target: an MCP
+    write_file to .claude/settings.json carrying a nested {"value": "x"} was
+    judged on "x", so the config-write rule never saw the path.
+    """
     if isinstance(hook_data, str):
-        return hook_data
+        return [hook_data] if hook_data.strip() else []
     if not isinstance(hook_data, dict):
-        return ""
+        return []
 
     nested, raw = _nested_arg_containers(hook_data)
+    found: list[str] = []
+
+    def add(val: Any) -> None:
+        if val is None:
+            return
+        text = str(val)
+        if text.strip() and text not in found:
+            found.append(text)
 
     for key in _COMMAND_KEYS:
-        val = hook_data.get(key)
-        if val is not None and str(val).strip():
-            return str(val)
+        add(hook_data.get(key))
     for container in nested:
         for key in (*_COMMAND_KEYS, "value"):
-            val = container.get(key)
-            if val is not None and str(val).strip():
-                return str(val)
+            add(container.get(key))
     # Any deeper nesting ({"tool_input": {"args": {"command": ...}}}) — the
     # shape an agent chooses when it wants the rule not to see the command.
     for val in _deep_command_values(hook_data):
-        if val.strip():
-            return val
-    if raw:
-        return raw
+        add(val)
+    add(raw)
 
     q = (qualified or "").lower()
     if q.endswith(".run_command") or q in ("bash", "shell.run", "shell"):
-        val = hook_data.get("value")
-        if val is not None and str(val).strip():
-            return str(val)
+        add(hook_data.get("value"))
     # Codex's apply_patch carries its target paths inside the patch text, not
     # under a path key, so a config-write rule needs the patch itself.
     if q.endswith("apply_patch"):
         for container in (hook_data, *nested):
             for key in ("patch", "input"):
                 val = container.get(key)
-                if isinstance(val, str) and val.strip():
-                    return val
+                if isinstance(val, str):
+                    add(val)
 
-    # Path fallback: lets a rule deny writes to agent-execution config.
+    # Paths: lets a rule deny writes to agent-execution config.
     for container in (hook_data, *nested):
         for key in _PATH_KEYS:
-            val = container.get(key)
-            if val is not None and str(val).strip():
-                return str(val)
-    return ""
+            add(container.get(key))
+    return found
+
+
+def _extract_command(hook_data: dict[str, Any] | str, qualified: str = "") -> str:
+    """The primary string of a call: the one an allow rule is judged on."""
+    found = _candidates(hook_data, qualified)
+    return found[0] if found else ""
 
 
 def _server_matches(rule: ToolPolicyRule, server: str) -> bool:
@@ -161,35 +179,54 @@ def _server_matches(rule: ToolPolicyRule, server: str) -> bool:
     return any(fnmatch.fnmatch(s, pat.lower()) for pat in rule.servers)
 
 
-def _rule_matches(rule: ToolPolicyRule, qualified: str, server: str, command: str) -> bool:
+def _text_matches(rule: ToolPolicyRule, text: str) -> bool:
+    try:
+        if rule.shell_write_pattern:
+            # No literal write target means a read or a mention, which this
+            # rule does not cover — only a matched write target counts.
+            if not any(re.search(rule.shell_write_pattern, target)
+                       for target in literal_write_targets(text)):
+                return False
+        if rule.command_pattern and not re.search(rule.command_pattern, text):
+            return False
+    except re.error as exc:
+        logger.warning("[tool_policy] invalid regex for rule %s: %s", rule.id, exc)
+        return False
+    return True
+
+
+def _rule_matches(
+    rule: ToolPolicyRule,
+    qualified: str,
+    server: str,
+    command: str,
+    candidates: Sequence[str] | None = None,
+) -> bool:
     if not rule.id or not rule.tools:
         return False
     if not any(_tool_matches(pat, qualified) for pat in rule.tools):
         return False
     if not _server_matches(rule, server):
         return False
-    if rule.shell_write_pattern:
-        try:
-            # No literal write target means a read or a mention, which this
-            # rule does not cover — only a matched write target counts.
-            if not any(re.search(rule.shell_write_pattern, target)
-                       for target in literal_write_targets(command)):
-                return False
-        except re.error as exc:
-            logger.warning("[tool_policy] invalid write-target regex for rule %s: %s", rule.id, exc)
-            return False
-    if rule.command_pattern:
-        if not command:
-            # Fail closed for deny rules (see above); an allow rule still
-            # requires its pattern to match, so a typo'd allow cannot pass.
-            return rule.action == "deny"
-        try:
-            if not re.search(rule.command_pattern, command):
-                return False
-        except re.error as exc:
-            logger.warning("[tool_policy] invalid regex for rule %s: %s", rule.id, exc)
-            return False
-    return True
+    if not (rule.command_pattern or rule.shell_write_pattern):
+        return True
+
+    primary = [command] if command else []
+    if candidates is None:
+        candidates = primary
+    # Deny and ask match when any string the call carries matches, so an
+    # extra argument cannot hide the real one. An allow rule is judged on the
+    # primary string only, so an extra argument cannot talk a call into one.
+    texts = list(candidates) if rule.action in ("deny", "ask") else primary
+
+    if not texts:
+        # Fail closed for a deny rule that inspects the command: a call that
+        # carries no string at all is not evidence the pattern is absent. A
+        # write-target rule needs a literal target, so an empty call is not
+        # one, and an allow rule still requires its pattern, so a typo'd
+        # allow cannot pass.
+        return rule.action == "deny" and bool(rule.command_pattern) and not rule.shell_write_pattern
+    return any(_text_matches(rule, text) for text in texts)
 
 
 def evaluate(
@@ -209,13 +246,14 @@ def evaluate(
     if not rules and default_action == "allow":
         return ToolPolicyVerdict(matched=False, blocked=False, mode=mode)
 
-    command = _extract_command(hook_data, tool_qualified)
+    candidates = _candidates(hook_data, tool_qualified)
+    command = candidates[0] if candidates else ""
     deny_hits: list[ToolPolicyRule] = []
     ask_hits: list[ToolPolicyRule] = []
     allow_hits: list[ToolPolicyRule] = []
 
     for rule in rules:
-        if _rule_matches(rule, tool_qualified, server, command):
+        if _rule_matches(rule, tool_qualified, server, command, candidates):
             if rule.action == "deny":
                 deny_hits.append(rule)
             elif rule.action == "ask":

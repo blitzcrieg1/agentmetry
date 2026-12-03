@@ -329,7 +329,7 @@ def _traits(event: dict[str, Any]) -> frozenset[str]:
                 # Older writers mixed script contents into this field. The
                 # destination traits are the only file-write traits the hook
                 # emits (#317).
-                return traits & {"edits_self_config", "edits_ci_config"}
+                return traits & {"edits_self_config", "edits_ci_config", "write_outside_workspace"}
             return traits
     return frozenset()
 
