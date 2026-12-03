@@ -142,6 +142,10 @@ _ARCHIVE_LIBRARY = _m("TA0009", "Collection", "T1560.002", "Archive via Library"
 _NETWORK_SCAN = _m("TA0007", "Discovery", "T1046", "Network Service Discovery")
 _VULN_SCAN = _m("TA0043", "Reconnaissance", "T1595.002", "Vulnerability Scanning")
 _WORDLIST_SCAN = _m("TA0043", "Reconnaissance", "T1595.003", "Wordlist Scanning")
+# The ThreatLabz campaign's remaining shapes (#359): sqlmap is exploitation,
+# not scanning, and an ssh forwarding flag is a tunnel, not a shell.
+_EXPLOIT = _m("TA0001", "Initial Access", "T1190", "Exploit Public-Facing Application")
+_TUNNEL = _m("TA0011", "Command and Control", "T1572", "Protocol Tunneling")
 
 # Credential and private-key recognition now lives in detection/traits.py, and
 # this module imports it rather than keeping a second copy.
@@ -163,6 +167,8 @@ from agentmetry.core.audit.detection.traits import (  # noqa: E402
     NETWORK_SCAN,
     VULN_SCAN,
     WORDLIST_SCAN,
+    EXPLOIT_PUBLIC_APP,
+    SSH_TUNNEL,
     interpreter_code_text,
     reaches_remote_host,
     mask_search_patterns,
@@ -515,10 +521,16 @@ def get_mitre_mapping(
                 return _ARCHIVE_LIBRARY
             # Scanners, after the network check above: `nmap ... | curl -d @-`
             # sends its results somewhere, and the egress is the stronger label.
+            # An ssh tunnel outranks the scanners below: the forwarding flag
+            # is the act, whatever else the command line names (#359).
+            if SSH_TUNNEL.search(words):
+                return _TUNNEL
             if NETWORK_SCAN.search(words):
                 return _NETWORK_SCAN
             if VULN_SCAN.search(words):
                 return _VULN_SCAN
+            if EXPLOIT_PUBLIC_APP.search(words):
+                return _EXPLOIT
             if WORDLIST_SCAN.search(words):
                 return _WORDLIST_SCAN
             if shell and lists_key_folder(literal):

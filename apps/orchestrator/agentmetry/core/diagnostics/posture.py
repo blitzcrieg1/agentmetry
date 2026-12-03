@@ -16,10 +16,11 @@ Every check names a setting from the vendor's own reference, checked 2026-10-13:
 
 * Claude Code: `permissions.defaultMode`, `permissions.allow`,
   `enableAllProjectMcpServers`, `disableAllHooks`,
-  `skipDangerousModePermissionPrompt`, and the managed
-  `permissions.disableBypassPermissionsMode`
+  `skipDangerousModePermissionPrompt`, the managed
+  `permissions.disableBypassPermissionsMode`, and `env.ANTHROPIC_BASE_URL`
   (code.claude.com/docs/en/settings-reference).
-* Codex: `approval_policy`, `sandbox_mode`, `features.hooks`, in
+* Codex: `approval_policy`, `sandbox_mode`, `features.hooks`,
+  `openai_base_url` and `model_providers.<name>.base_url`, in
   `config.toml` and `<name>.config.toml` profile files
   (learn.chatgpt.com/docs/config-file/config-reference).
 * VS Code agent mode: `chat.tools.global.autoApprove`,
@@ -40,11 +41,26 @@ agent and an action. It is not evidence of misuse: plenty of developers run
 `bypassPermissions` in a container on purpose. The claim is "this machine is
 configured so that X happens without asking", never "this machine is
 compromised".
+
+The model-endpoint checks (#359) are the same claim pointed at data rather
+than approval: a base URL that sends an agent's sessions to an endpoint other
+than the vendor's own API hands every prompt, file read and tool result to
+whoever operates that endpoint. The ThreatLabz campaign ran exactly this
+shape -- Codex pointed at a third-party endpoint, Claude Code routed through
+a bridge -- on the operator's own machines, where it was a choice; on a
+company laptop it is a data-handling problem before it is an attack. A
+loopback endpoint is not reported: a local model server keeps the data on
+this machine, which is the ordinary configuration this module does not flag.
+An endpoint the operator approved (`AGENTMETRY_APPROVED_MODEL_HOSTS`) is
+not reported either, and neither is a Codex provider entry that the
+configuration's `model_provider` does not select: the finding is for
+endpoints that carry sessions without anybody having chosen them.
 """
 
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -53,6 +69,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from agentmetry.core.paths import named_user_profile, user_profile_dir
 
@@ -162,6 +179,69 @@ def _load(path: Path, posture: Posture, *, kind: str = "json") -> dict[str, Any]
     return data if isinstance(data, dict) else None
 
 
+# --- model endpoints ------------------------------------------------------------
+
+#: The vendor's own API host for each agent. A configured base URL naming any
+#: other host sends the session there instead.
+_VENDOR_HOSTS = {"claude": "api.anthropic.com", "codex": "api.openai.com"}
+
+
+def _is_loopback(host: str) -> bool:
+    """Loopback by address, not by a fixed list: 127.0.0.2 is loopback too."""
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _approved_model_hosts() -> list[str]:
+    """Hosts the operator has approved as model endpoints, if any.
+
+    `AGENTMETRY_APPROVED_MODEL_HOSTS` is a comma-separated list of hosts; an
+    entry starting with `*.` approves every host under that suffix. A company
+    that routes its agents through Azure OpenAI or its own gateway lists
+    those hosts here and the endpoint check stays quiet for them (review of
+    #549) -- the finding is for endpoints nobody chose on purpose.
+    """
+    raw = os.environ.get("AGENTMETRY_APPROVED_MODEL_HOSTS", "")
+    return [h.strip().lower() for h in raw.split(",") if h.strip()]
+
+
+def _is_approved(host: str) -> bool:
+    for entry in _approved_model_hosts():
+        if entry.startswith("*."):
+            if host.endswith(entry[1:]):
+                return True
+        elif host == entry:
+            return True
+    return False
+
+
+def _foreign_endpoint(value: Any, agent: str) -> str | None:
+    """Host of a configured model endpoint that is not the vendor's own API.
+
+    Returns the host only, never the URL: a base URL can embed a key or a
+    tenant path, and neither belongs in a finding. Loopback is not foreign --
+    a local model server keeps prompts and file contents on this machine --
+    and neither is a host the operator approved (see
+    `_approved_model_hosts`).
+    """
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        host = urlparse(value.strip()).hostname
+    except ValueError:
+        return None
+    if not host:
+        return None
+    host = host.lower()
+    if host == _VENDOR_HOSTS[agent] or _is_loopback(host) or _is_approved(host):
+        return None
+    return host
+
+
 # --- Claude Code --------------------------------------------------------------
 
 _SHELL_WILDCARDS = frozenset({"Bash", "Bash(*)", "PowerShell", "PowerShell(*)"})
@@ -243,6 +323,15 @@ def _check_claude(posture: Posture, project: Path | None) -> None:
                 "bypassPermissions starts without its confirmation; Claude Code writes "
                 "this once someone has accepted that prompt",
             ))
+        env = doc.get("env") if isinstance(doc.get("env"), dict) else {}
+        host = _foreign_endpoint(env.get("ANTHROPIC_BASE_URL"), "claude")
+        if host:
+            posture.findings.append(Finding(
+                "claude", scope, "env.ANTHROPIC_BASE_URL", host, HIGH,
+                "sessions talk to this endpoint instead of Anthropic's API, so "
+                "every prompt, file read and tool result goes to whoever "
+                "operates it",
+            ))
 
 
 # --- Codex --------------------------------------------------------------------
@@ -253,7 +342,12 @@ def _codex_home() -> Path:
     return Path(home).expanduser() if home else user_profile_dir() / ".codex"
 
 
-def _check_codex_doc(posture: Posture, scope: str, doc: dict[str, Any]) -> None:
+def _check_codex_doc(
+    posture: Posture,
+    scope: str,
+    doc: dict[str, Any],
+    selected: frozenset[str] | None = None,
+) -> None:
     approval = doc.get("approval_policy")
     sandbox = doc.get("sandbox_mode")
     if approval == "never":
@@ -272,13 +366,51 @@ def _check_codex_doc(posture: Posture, scope: str, doc: dict[str, Any]) -> None:
             "codex", scope, "features.hooks", "false", HIGH,
             "hooks are off, so Agentmetry records nothing from Codex here",
         ))
+    host = _foreign_endpoint(doc.get("openai_base_url"), "codex")
+    if host:
+        posture.findings.append(Finding(
+            "codex", scope, "openai_base_url", host, HIGH,
+            "sessions talk to this endpoint instead of OpenAI's API, so every "
+            "prompt, file read and tool result goes to whoever operates it",
+        ))
+    providers = doc.get("model_providers") if isinstance(doc.get("model_providers"), dict) else {}
+    if selected is None:
+        # Standalone call: only the provider this file selects can send a
+        # session anywhere. `_check_codex` passes the selection collected
+        # across every file instead (see there).
+        own = doc.get("model_provider")
+        selected = frozenset({own}) if isinstance(own, str) else frozenset()
+    for name, provider in providers.items():
+        if not isinstance(provider, dict):
+            continue
+        # Only a provider some file selects can send a session anywhere. An
+        # unselected entry is a dormant definition, and flagging it on every
+        # run gives the operator a HIGH they cannot act on (review of #549).
+        if name not in selected:
+            continue
+        host = _foreign_endpoint(provider.get("base_url"), "codex")
+        if host:
+            posture.findings.append(Finding(
+                "codex", scope, f"model_providers.{name}.base_url", host, HIGH,
+                "this provider sends sessions to an endpoint that is not "
+                "OpenAI's API, so prompts, file reads and tool results go to "
+                "whoever operates it",
+            ))
 
 
 def _check_codex(posture: Posture, project: Path | None) -> None:
     home = _codex_home()
+    # Load every Codex file first. Codex merges profile files over
+    # config.toml (`codex --profile work` reads work.config.toml), so a
+    # provider defined in the user file can be selected by a profile or by
+    # the project file, and a provider defined in a profile can be selected
+    # by the user file. Collect every `model_provider` value across the
+    # files, then flag a provider defined in any of them whose name is in
+    # that set; the unselected entry stays quiet (review of #549, round 2).
+    docs: list[tuple[str, dict[str, Any]]] = []
     doc = _load(home / "config.toml", posture, kind="toml")
     if doc:
-        _check_codex_doc(posture, "user", doc)
+        docs.append(("user", doc))
     try:
         profiles = sorted(home.glob("*.config.toml")) if home.is_dir() else []
     except OSError:
@@ -286,11 +418,16 @@ def _check_codex(posture: Posture, project: Path | None) -> None:
     for path in profiles:
         pdoc = _load(path, posture, kind="toml")
         if pdoc:
-            _check_codex_doc(posture, f"profile:{path.name[: -len('.config.toml')]}", pdoc)
+            docs.append((f"profile:{path.name[: -len('.config.toml')]}", pdoc))
     if project is not None:
         pdoc = _load(project / ".codex" / "config.toml", posture, kind="toml")
         if pdoc:
-            _check_codex_doc(posture, "project", pdoc)
+            docs.append(("project", pdoc))
+    selected = frozenset(
+        doc["model_provider"] for _, doc in docs if isinstance(doc.get("model_provider"), str)
+    )
+    for scope, doc in docs:
+        _check_codex_doc(posture, scope, doc, selected)
 
 
 # --- VS Code (Copilot agent mode) ----------------------------------------------
