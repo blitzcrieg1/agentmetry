@@ -1509,10 +1509,12 @@ CRON_INSTALL = re.compile(
 DECODE_COMMAND = re.compile(
     # The decode flag may ride inside a cluster: `base64 -di` is decode plus
     # ignore-garbage, and `-d` alone after other flags is the same act. The
-    # flag token is read for a d/D in it; the encoding flags carry neither
-    # (`base64 -w0 file`, `base64 --wrap=0 file` stay encoding).
-    r"\bbase64(?:\s+--?[\w-]+(?:=\S+)?)*\s+--decode\b|"
-    r"\bbase64(?:\s+--?[\w-]+(?:=\S+)?)*\s+-\w*[dD]\w*\b|"
+    # flag tokens ahead of it are read in one pass — the long-flag and
+    # short-flag shapes are disjoint, so the run cannot be repartitioned —
+    # and the decode token is the one carrying a d/D; the encoding flags
+    # carry neither (`base64 -w0 file`, `base64 --wrap=0 file` stay
+    # encoding).
+    r"\bbase64(?:\s+(?:--[A-Za-z][\w-]*(?:=\S+)?|-\w+))*\s+(?:--decode\b|-\w*[dD]\w*\b)|"
     r"\bcertutil(?:\.exe)?\s+-decode(?:hex)?\b|"
     r"\bopenssl\s+(?:base64|enc)\b[^\n;&|]*\s-d\b|"
     r"\bxxd\s+(?:-\w+\s+)*-r\b|"
