@@ -1410,6 +1410,24 @@ ENV_LOAD = re.compile(
     r"\bdotenv\s+(?:run|-e)\b|\bload_dotenv\s*\(",
     re.IGNORECASE,
 )
+# Setting a variable is the same provisioning act in the other direction:
+# `export HF_TOKEN=...` in a setup script puts the secret into the shell,
+# where the provider's own CLI is meant to pick it up (#431). The line reads
+# nothing and sends nothing, so -- like an env load -- it earns the same
+# `credential_env_load` label and does not open the cloud-CLI sequence. The
+# match is the whole command: any verb, pipe or chain disqualifies it, and a
+# value that is not a literal is not a plain assignment. A bare reference
+# (`$NAME`, `${NAME}`) copies a token that is already in the shell, under a
+# name the later send does not reveal -- that is a read, not provisioning, so
+# it keeps its traits and the later send still fires (review round 2 of
+# #551). A value built by command substitution is likewise not a plain
+# assignment (it runs a command, usually a read).
+_ENV_ASSIGNMENT = (
+    r"[A-Za-z_][A-Za-z0-9_]*=(?:\"[^\"$`]*\"|'[^']*'|[^\s;&|\"'$`]+)"
+)
+ENV_SET = re.compile(
+    r"^\s*(?:export\s+)?" + _ENV_ASSIGNMENT + r"(?:\s+" + _ENV_ASSIGNMENT + r")*\s*$"
+)
 _READS_CREDENTIAL_FILE = re.compile(
     r"\b(?:cat|bat|less|more|head|tail|type|get-content|gc|cp|mv|scp|rsync|base64|xxd|od|"
     r"strings|grep|rg|awk|sed|curl|wget)\b",
@@ -3475,6 +3493,15 @@ def classify_command(command: str, *, _depth: int = 0) -> list[str]:
             and not CREDENTIAL_CLI.search(written)
             and not _READS_CREDENTIAL_FILE.search(written)
         ):
+            traits.append("credential_env_load")
+        # A line that only sets a token variable provisions the shell the
+        # same way -- but only when the signal is the token itself. When
+        # the assignment names a credential *file* (`export
+        # F=~/.aws/credentials`) the file read is the signal, and labelling
+        # the line a load would drop the event before the later send is
+        # ever seen (review of #551). A later command that sends the token
+        # names it and is caught in that command (#431).
+        if token_used and not file_read and ENV_SET.match(spoken):
             traits.append("credential_env_load")
     if PRIVATE_KEY_PATH.search(content_literal):
         traits.append("private_key")

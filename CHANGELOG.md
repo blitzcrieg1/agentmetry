@@ -73,6 +73,23 @@ to tell whether two weeks measured the same rules. The lines for 0.14.0 to
   Corpus: six cases added (140 total, 71 expected
   findings, zero misses, zero false positives).
 
+- **A setup-script `export` of a token no longer opens the cloud-CLI
+  sequence.** `export HF_TOKEN=...` followed by `hf upload` fired
+  `credential-read-then-cloud-api` at critical, the mirror image of the
+  `source .env` shape #431 already excused: setting a variable provisions
+  the shell for the provider's own CLI, so a command that only assigns
+  variables now earns `credential_env_load` and does not start the
+  sequence. A later command that sends the token is still caught in that
+  command. The label applies only when the signal is the token itself: an
+  assignment naming a credential file (`export F=~/.aws/credentials`)
+  keeps its read, and a bare reference (`$NAME`, `${NAME}`) copies a token
+  already in the shell, so it keeps its read too -- only a literal value
+  provisions. The detection corpus adds two cases: the benign export-then-
+  upload shape and an attack case where the copied variable is sent to a
+  collector (142 cases, 73 expected findings, zero misses, zero false
+  positives); the literal token at the hook boundary remains an
+  `hf-token-exposed-in-command` finding, as recorded for the issuer cases.
+
 ### Security
 
 These came from an automated security scan of this repository on
