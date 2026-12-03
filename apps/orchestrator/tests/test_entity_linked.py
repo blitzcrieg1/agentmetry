@@ -152,17 +152,14 @@ def test_index_partial_lines_and_rotation(tmp_path):
 
 
 def test_live_survives_event_eviction_and_restart(tmp_path, monkeypatch):
-    import json
-    from agentmetry.core.config import settings
     from agentmetry.core.audit.detection.live import observe, mark_detection_emitted
     from agentmetry.core.audit.detection.live_store import (
         get_live_store,
         reset_live_store_singleton,
     )
 
-    monkeypatch.setattr(settings, "audit_export_enabled", True)
-    settings.audit_export_path.write_text(json.dumps(event("read")) + "\n")
-    # The read exists only in the durable trail, outside the bounded live cache.
+    observe(event("read"))
+    # The read was indexed live before eviction; live events do not backfill.
     for i in range(501):
         get_live_store().append_event(
             "synthetic-session", {"event_id": f"noise-{i}", "correlation_id": "synthetic-session"}
@@ -172,9 +169,8 @@ def test_live_survives_event_eviction_and_restart(tmp_path, monkeypatch):
     detections = [d for d in observe(egress) if d.rule_id == RULE]
     assert len(detections) == 1
     assert set(detections[0].event_ids) == {"read", "egress"}
-    # A failed delivery leaves the match available even on an unrelated event.
-    unrelated = event("unrelated", None, ts="2026-12-04T00:00:00Z")
-    assert any(d.rule_id == RULE for d in observe(unrelated))
+    # A failed delivery leaves the match available on the next digest event.
+    assert any(d.rule_id == RULE for d in observe(egress))
     mark_detection_emitted("synthetic-session", RULE)
     reset_live_store_singleton()
     assert not [d for d in observe(egress) if d.rule_id == RULE]

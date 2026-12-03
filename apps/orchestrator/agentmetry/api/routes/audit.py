@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
@@ -494,7 +495,14 @@ async def audit_detections(correlation_id: str):
             index.sync(settings.audit_export_path)
             return index.session_evidence(correlation_id)
 
-    entity_events = await asyncio.to_thread(read_entity_evidence)
+    try:
+        entity_events = await asyncio.to_thread(read_entity_evidence)
+    except (sqlite3.Error, OSError):
+        logger.warning(
+            "Entity index unavailable during historical correlation; continuing without indexed findings",
+            exc_info=True,
+        )
+        entity_events = []
     detections = run_detections(events)
     from agentmetry.core.audit.detection.rules import rule_credential_read_bound_egress
 

@@ -22,9 +22,12 @@ to tell whether two weeks measured the same rules. The lines for 0.14.0 to
   access and egress by the same SHA-256 within one host session, in either
   order, beyond the sequence window and live event cap. No hook stamps digests
   and no file contents are read. The rule fires on nothing in today's trails
-  until a producer stamps a digest. Three synthetic corpus cases bring the
-  benchmark to 148 cases, 75 expected detections, zero misses and zero false
-  positives. Private history replay remains a maintainer gate before merge.
+  until a producer stamps a digest. Digest-free live events skip the index,
+  and digest-bearing live events never backfill the trail. Index storage
+  failures are logged without rejecting recorded events or suppressing other
+  rules. Historical queries backfill outside the HTTP event loop. Three
+  synthetic corpus cases bring the benchmark to 148 cases, 75 expected
+  detections, zero misses and zero false positives. Private history replay remains a maintainer gate before merge.
 
 - **Writes outside the workspace are labelled.** A write that targets a
   credential store under the user's home (`~/.ssh`, `~/.aws`) or an
@@ -99,6 +102,15 @@ to tell whether two weeks measured the same rules. The lines for 0.14.0 to
   forward to a database fires none either.
 
 ### Fixed
+
+- **A base64 decode flag inside a cluster earns T1140 (#55).** The decode
+  pattern read `-d` only as a token of its own, so `base64 -di payload.b64`
+  (decode plus ignore-garbage) and `-id` collapsed into T1059.004 even
+  though the plain spellings mapped to T1140 Deobfuscate/Decode. The flag
+  token is now read for a d/D anywhere in it, after any run of flags, so
+  `base64 --ignore-garbage -d` maps too. The encoding forms carry no d:
+  `base64 -w0 file` and `base64 --wrap=0 file` stay execution, as does a
+  bare operand.
 
 - **The #329 false-positive shapes hold in their other spellings.** A file
   named `hf` copied by `cp` was read as the Hugging Face CLI; the trait is

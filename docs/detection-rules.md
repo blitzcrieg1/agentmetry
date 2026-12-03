@@ -247,24 +247,34 @@ facts are copied; commands, arguments, paths, file contents and account emails
 are excluded. Identifier values use the existing secret scrubber. MCP server
 names are hashed and already hashed server identifiers remain hashed.
 
-Complete appended lines are consumed incrementally, with the offset committed
-atomically with the derived edges. Legacy and chained JSONL and archived
-segments are supported. Interrupted final lines are retried. Each new digest observation probes the opposite role through a composite SQL
+Historical detection queries consume complete appended lines incrementally,
+with the offset committed atomically with the derived edges. Legacy and
+chained JSONL and archived segments are supported. Interrupted final lines are
+retried. This backfill runs outside the HTTP event loop. Live events without
+a valid file digest skip the index entirely. Digest-bearing live events add
+only their own observation and never sync the trail. Historical observations
+not already indexed become available after a historical query backfills them.
+
+Each new digest observation probes the opposite role through a composite SQL
 index and persists the first matching pair for that host session. Subsequent
 lookups retrieve only that pair, avoiding a scan of historical observations
-on each arrival. The pure rule uses hash maps over supplied digests. Artifact snapshots use
-original source rows in the live cache; an older reference absent from that
-cache is marked unavailable rather than reconstructed as a source row.
+on each arrival. The pure rule uses hash maps over supplied digests. Artifact
+snapshots use original source rows in the live cache; an older reference
+absent from that cache is marked unavailable rather than reconstructed as a
+source row. An index storage failure is logged without rejecting an already
+recorded event or suppressing the other rules. Historical queries still return
+the detections available from their ordinary trail database input.
 
 The effective correlation window is the retained indexed history for one host
 session, including observations older than the live cache's 500 events. There
 is no automatic TTL or LRU eviction of entity observations. Restart preserves
 that evidence and the existing once-per-session emission checkpoint. The index
 is derived and can be removed while the recorder is stopped, then rebuilt from
-the retained JSONL segments on the next observation or historical query. A
-rebuild cannot recover deleted source segments. Removing source segments alone
-does not delete already indexed observations; remove the derived index too
-when intentionally removing that history.
+the retained JSONL segments on the next historical query. A rebuild cannot
+recover deleted source segments. Removing source segments alone does not delete
+already indexed observations; remove the derived index too when intentionally
+removing that history. See [trail retention](trail-retention.md#derived-entity-index)
+for index growth and retention behavior.
 
 ATT&CK: T1552.001 (Credentials In Files) and T1041 (Exfiltration Over C2 Channel).
 ATLAS: AML.T0086 (Exfiltration via AI Agent Tool Invocation), using the existing

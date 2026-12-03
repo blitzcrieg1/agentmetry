@@ -19,6 +19,8 @@ recomputes from it.
 
 from __future__ import annotations
 
+import logging
+import sqlite3
 import uuid
 from typing import Any
 
@@ -30,6 +32,8 @@ from .artifacts import build_artifacts
 from .engine import run_detections, run_host_detections
 from .live_store import get_live_store
 from .models import Detection
+
+logger = logging.getLogger(__name__)
 
 def reset_live_state() -> None:
     """Test helper — clear live detection checkpoint."""
@@ -50,15 +54,25 @@ def observe(canonical: dict[str, Any]) -> list[Detection]:
     store = get_live_store()
     events = store.append_event(corr, canonical)
 
-    from agentmetry.core.audit.entity_index import EntityIndex, index_path
-    from agentmetry.core.config import settings
+    from agentmetry.core.audit.entity_index import EntityIndex, file_digests, index_path
     from .rules import rule_credential_read_bound_egress
 
-    with EntityIndex(index_path()) as index:
-        index.sync(settings.audit_export_path)
-        index.observe(canonical)
-        evidence = index.matching_events(str(canonical.get("host_id") or ""), corr)
-    entity_detections = rule_credential_read_bound_egress(evidence)
+    entity_detections: list[Detection] = []
+    # Today's events carry no file digests. They must not open an index or
+    # rebuild history on the async recorder's request path. Historical queries
+    # backfill the trail; live correlation only appends digest observations.
+    if file_digests(canonical):
+        try:
+            with EntityIndex(index_path()) as index:
+                index.observe(canonical)
+                evidence = index.matching_events(str(canonical.get("host_id") or ""), corr)
+        except (sqlite3.Error, OSError):
+            logger.warning(
+                "Entity index unavailable during live correlation; continuing without indexed findings",
+                exc_info=True,
+            )
+        else:
+            entity_detections = rule_credential_read_bound_egress(evidence)
 
     fresh: list[Detection] = []
     seen_in_batch: set[str] = set()
