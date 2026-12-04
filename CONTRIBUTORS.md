@@ -5,15 +5,16 @@ each one is printed by the command beside it.
 
 That sentence used to be untrue. See "A correction" at the end.
 
-Counted on 2026-09-03. Unlike the corpus figures in the README, commit counts
-move with every commit, so a test that pinned them would fail on the next one.
-They are stamped with a date instead, and the command beside each is the current
-answer.
+Counted on 2026-12-04, at `master` commit `4c10e5c`. Unlike the corpus figures
+in the README, commit counts move with every commit, so a test that pinned them
+would fail on the next one. They are stamped with a date and a commit instead:
+run a command beside a figure with `4c10e5c` in place of `HEAD` to reproduce it,
+or as written for the current answer.
 
 ## Maintainer
 
-**Ioannis Loutsis** ([@blitzcrieg1](https://github.com/blitzcrieg1)), 395 of the
-414 commits on `master`.
+**Ioannis Loutsis** ([@blitzcrieg1](https://github.com/blitzcrieg1)), 930 of the
+1005 commits on `master`.
 
 Those commits carry two spellings of the same name against one email address.
 [`.mailmap`](.mailmap) folds them into one without rewriting history.
@@ -77,6 +78,20 @@ corpus coverage for `off-hours-activity` with per-case benchmark settings and an
 attack/benign pair ([#504]), and the `edits_self_config` trait for agent writes
 to its own settings/hooks files ([#505], slice of #317).
 
+Nine more followed from 2026-11-29 to 2026-12-03. Three are #317 traits:
+`edits_ci_config` for writes to CI/CD pipeline files ([#521]),
+`mcp_schema_change_then_use` for a call to an MCP server whose tool digest has
+just changed ([#536]), and `write_outside_workspace` for writes to credential
+stores and autostart locations ([#543]). [#542] completed #425 with the other
+hooked agents' login files (Qwen, Gemini, Antigravity) as credential paths.
+[#550] and [#551] closed the #329 and #431 false-positive shapes in the
+spellings the November pass had not covered, including `export HF_TOKEN=…`
+counted as provisioning rather than a read. [#549] added the ThreatLabz campaign
+rows from #359 and a check for agents pointed at a model endpoint that is not
+the vendor's. [#560] mapped a base64 decode flag inside a flag cluster to
+T1140, for #55. [#565] fixed #562: git subcommands are now read past git's
+global options, so `git -C dir push` after a credential read is seen as a push.
+
 **[@bewfordq](https://github.com/bewfordq)** added the benign Git cleanup preview
 fixture ([#490]) and five more provider key DLP rules ([#495]) for OpenRouter,
 Groq, Replicate, Perplexity, and xAI, each with a near-miss test that must stay
@@ -90,6 +105,28 @@ honeytoken decoys, with the value never entering the trail.
 `git clean -nd` preview followed by `git status --short` in [#487]. The
 equivalent benchmark scenario later landed in [#490].
 
+**[@zedoraps](https://github.com/zedoraps)** ([#513], merged as [#515] on
+2026-11-27, with their commits preserved): three fixes in the Claude Code hook
+adapter. Every PreToolUse call was being recorded as `decision:ask`, a decision
+nobody made; notifications that ask nothing became inferred denials; and Claude
+Code's renamed `Agent` tool no longer counted as a subagent start. All three
+are fixed.
+
+**[@anhdttlop9a8-hue](https://github.com/anhdttlop9a8-hue)** ([#530]), merged
+2026-11-30, a slice of #317: the `suspicious_pkg_install` trait for typosquatted
+or off-registry package installs, mapped to T1195.002. It reuses the scanner's
+typosquat check, so pre-run scanning and runtime detection share one
+vocabulary.
+
+**[@diyaavirmani](https://github.com/diyaavirmani)** ([#561]), merged
+2026-12-04, bounty issue [#539]: a local entity index built from the existing
+trail, and the experimental `credential-read-bound-egress` rule, which links a
+credential read and an egress carrying the same file SHA-256 in one host
+session, in either order and beyond the sequence window. No hook stamps file
+digests yet, so the rule fires on nothing today, and the pull request said so
+up front. In review the index moved off the ingest path for events without a
+digest, and an index failure is now logged instead of failing ingest.
+
 That list is short, and it is listed by name rather than summarised, because
 outside contributions on a single-maintainer project are easier to lose than to
 add.
@@ -100,7 +137,7 @@ enough that yours would be visible.
 
 ## Automation
 
-`dependabot[bot]` has 17 commits on `master`. Dependency bumps are reviewed and
+`dependabot[bot]` has 50 commits on `master`. Dependency bumps are reviewed and
 merged by hand, including the ones that are declined: see the closed pull
 requests for why several major bumps were not taken.
 
@@ -109,16 +146,25 @@ requests for why several major bumps were not taken.
 
 ## AI assistance
 
-**264 of the 414 commits on `master` carry at least one `Co-Authored-By`
-trailer** naming the model that helped write them. The trailers total 271,
-because seven commits name two models.
+**532 of the 1005 commits on `master` carry at least one `Co-Authored-By`
+trailer** naming the model or agent that helped write them. Those trailers
+total 541, because nine commits name two.
 
 | Co-author | Trailers |
 |---|---|
-| Claude Opus 5 | 86 |
-| Cursor | 77 |
+| Claude Opus 5.5 | 217 |
+| Claude Opus 5 | 97 |
+| Cursor | 81 |
 | Claude Opus 4.8 | 67 |
 | Claude Fable 5 | 41 |
+| Mistral Vibe | 32 |
+| Cursor Agent | 5 |
+| Claude Sonnet 5 | 1 |
+
+`Co-Authored-By` also credits people: contributors whose pull requests were
+rebased or combined before merging keep their credit that way, and so does
+dependabot. Those trailers are not in the table, which is why the commands
+below filter on the AI co-authors' names.
 
 This is disclosed rather than mentioned, because a project whose product is an
 audit trail should be able to answer the question about its own history. The
@@ -130,7 +176,8 @@ merge. Authorship assistance is not the same as unreviewed code.
 
 ```bash
 git rev-list --count HEAD
-git log --format="%(trailers:key=Co-Authored-By,valueonly)" | sort | uniq -c
+git log --format="%(trailers:key=Co-Authored-By,valueonly)" HEAD | sed 's/ <.*//' | grep -E '^(Claude |Cursor|Mistral Vibe)' | sort | uniq -c
+git log --format="%H %(trailers:key=Co-Authored-By,valueonly,separator=%x2C)" HEAD | grep -cE '[ ,](Claude |Cursor|Mistral Vibe)'
 ```
 
 ## A correction
@@ -196,6 +243,20 @@ records why the first design was wrong is worth more than a tidy tracker.
 [#486]: https://github.com/blitzcrieg1/agentmetry/pull/486
 [#504]: https://github.com/blitzcrieg1/agentmetry/pull/504
 [#505]: https://github.com/blitzcrieg1/agentmetry/pull/505
+[#513]: https://github.com/blitzcrieg1/agentmetry/pull/513
+[#515]: https://github.com/blitzcrieg1/agentmetry/pull/515
+[#521]: https://github.com/blitzcrieg1/agentmetry/pull/521
+[#530]: https://github.com/blitzcrieg1/agentmetry/pull/530
+[#536]: https://github.com/blitzcrieg1/agentmetry/pull/536
+[#542]: https://github.com/blitzcrieg1/agentmetry/pull/542
+[#543]: https://github.com/blitzcrieg1/agentmetry/pull/543
+[#549]: https://github.com/blitzcrieg1/agentmetry/pull/549
+[#550]: https://github.com/blitzcrieg1/agentmetry/pull/550
+[#551]: https://github.com/blitzcrieg1/agentmetry/pull/551
+[#560]: https://github.com/blitzcrieg1/agentmetry/pull/560
+[#565]: https://github.com/blitzcrieg1/agentmetry/pull/565
+[#539]: https://github.com/blitzcrieg1/agentmetry/issues/539
+[#561]: https://github.com/blitzcrieg1/agentmetry/pull/561
 [#487]: https://github.com/blitzcrieg1/agentmetry/pull/487
 [#490]: https://github.com/blitzcrieg1/agentmetry/pull/490
 [#126]: https://github.com/blitzcrieg1/agentmetry/pull/126
