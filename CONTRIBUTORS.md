@@ -5,16 +5,16 @@ each one is printed by the command beside it.
 
 That sentence used to be untrue. See "A correction" at the end.
 
-Counted on 2026-12-04, at `master` commit `365a099`. Unlike the corpus figures
+Counted on 2026-12-04, at `master` commit `4c10e5c`. Unlike the corpus figures
 in the README, commit counts move with every commit, so a test that pinned them
 would fail on the next one. They are stamped with a date and a commit instead:
-run a command beside a figure with `365a099` in place of `HEAD` to reproduce it,
+run a command beside a figure with `4c10e5c` in place of `HEAD` to reproduce it,
 or as written for the current answer.
 
 ## Maintainer
 
 **Ioannis Loutsis** ([@blitzcrieg1](https://github.com/blitzcrieg1)), 930 of the
-1004 commits on `master`.
+1005 commits on `master`.
 
 Those commits carry two spellings of the same name against one email address.
 [`.mailmap`](.mailmap) folds them into one without rewriting history.
@@ -118,6 +118,15 @@ or off-registry package installs, mapped to T1195.002. It reuses the scanner's
 typosquat check, so pre-run scanning and runtime detection share one
 vocabulary.
 
+**[@diyaavirmani](https://github.com/diyaavirmani)** ([#561]), merged
+2026-12-04, bounty issue [#539]: a local entity index built from the existing
+trail, and the experimental `credential-read-bound-egress` rule, which links a
+credential read and an egress carrying the same file SHA-256 in one host
+session, in either order and beyond the sequence window. No hook stamps file
+digests yet, so the rule fires on nothing today, and the pull request said so
+up front. In review the index moved off the ingest path for events without a
+digest, and an index failure is now logged instead of failing ingest.
+
 That list is short, and it is listed by name rather than summarised, because
 outside contributions on a single-maintainer project are easier to lose than to
 add.
@@ -137,7 +146,7 @@ requests for why several major bumps were not taken.
 
 ## AI assistance
 
-**532 of the 1004 commits on `master` carry at least one `Co-Authored-By`
+**532 of the 1005 commits on `master` carry at least one `Co-Authored-By`
 trailer** naming the model or agent that helped write them. Those trailers
 total 541, because nine commits name two.
 
@@ -246,6 +255,8 @@ records why the first design was wrong is worth more than a tidy tracker.
 [#551]: https://github.com/blitzcrieg1/agentmetry/pull/551
 [#560]: https://github.com/blitzcrieg1/agentmetry/pull/560
 [#565]: https://github.com/blitzcrieg1/agentmetry/pull/565
+[#539]: https://github.com/blitzcrieg1/agentmetry/issues/539
+[#561]: https://github.com/blitzcrieg1/agentmetry/pull/561
 [#487]: https://github.com/blitzcrieg1/agentmetry/pull/487
 [#490]: https://github.com/blitzcrieg1/agentmetry/pull/490
 [#126]: https://github.com/blitzcrieg1/agentmetry/pull/126
