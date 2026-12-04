@@ -9,6 +9,23 @@ separately (currently `1.3.0`) and changes additively.
 
 ## [Unreleased]
 
+## [0.22.1] - 2026-12-04
+
+Ruleset fingerprint: `12f089ec97f280a5`, unchanged from 0.22.0.
+
+This release changes one dependency bound and nothing else. It is cut from
+0.22.0, so none of the work merged since then is in it.
+
+### Fixed
+
+- **A fresh install answered 500 on every API request.** `opentelemetry-api`
+  1.46.0, released 2026-12-04, made `get_logger` keyword-only, and FastAPI
+  0.165.1, which depends on it for its built-in telemetry, still calls it
+  positionally. Any install resolved on or after that date raised `TypeError`
+  inside every request, and CI failed 126 tests on `master`. The package now
+  requires `opentelemetry-api<1.46` until FastAPI ships a compatible release.
+  Installs resolved before then were not affected.
+
 ## [0.22.0] - 2026-11-30
 
 ### Added
