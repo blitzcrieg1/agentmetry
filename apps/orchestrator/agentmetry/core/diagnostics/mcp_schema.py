@@ -699,12 +699,15 @@ def record_observation(
         return "changed" if previous else "new"
 
 
-#: Terminal control characters stripped from server-reported text before printing.
-_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+#: Terminal control characters stripped from server-reported text before
+#: printing. Line breaks and tabs become one space, so a server version that
+#: carries a newline cannot print a forged `schema` or digest line.
+_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+_LINE_BREAKS = re.compile(r"[\t\n\r\u2028\u2029]+")
 
 
 def _term_clean(value: Any) -> str:
-    return _CONTROL_CHARS.sub("", str(value))
+    return _CONTROL_CHARS.sub("", _LINE_BREAKS.sub(" ", str(value)))
 
 
 def schema_summary_lines(store: SchemaStore | None = None) -> list[str]:

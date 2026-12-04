@@ -77,11 +77,12 @@ quoting the gate is the maintainer's decision and has not been made. Until it
 is, do not quote any green-week number as current.
 
 On 2026-12-02 #542 and #543 merged and moved master to `09c91226`. On
-2026-12-03 #550, #551 and #549 merged in that order and moved it three
-more times, to `9ba48432`. None of the five is released yet. A private
-replay of the dogfood trail changed no finding at any step: through #542
-and #543, through each of the three alone, through #551 on top of #550,
-and through #549 on top of both.
+2026-12-03 #550, #551, #549, #560 and #565 merged in that order and moved
+it five more times, to `fe68e017`. None of the seven is released yet. A
+private replay of the dogfood trail changed no finding at any step:
+through #542 and #543, through each of #550, #551 and #549 alone, through
+#551 on top of #550, through #549 on top of both, through #560 on top of
+all three, and through #565 on top of all four.
 
 The recorder on the dogfood machine also sent no agent events from 2026-11-27
 to 2026-11-30: Codex last reached the trail at 2026-11-26 18:59 UTC, most
@@ -121,7 +122,7 @@ fingerprint has not moved before opening any PR that touches
 
 ```bash
 apps/orchestrator/.venv/Scripts/python.exe -c "from agentmetry.core.audit.dogfood import ruleset_fingerprint; print(ruleset_fingerprint()[:16])"
-# expect 9ba48432c1845d28 on master after #549 (2026-12-03, unreleased)
+# expect fe68e017ce378625 on master after #565 (2026-12-03, unreleased)
 # 0.22.0 shipped 12f089ec97f280a5
 ```
 
@@ -291,8 +292,9 @@ became critical alerts and tool calls raised none (README and #367). That run
 was the maintainer's, so it is still not a user: nobody is known to run
 Agentmetry into AiSOC. An audit on the same day read the older wording of this
 paragraph and reported the run as contradicted, which is the stale-document
-trap described under "Where truth lives". What it does change is the schema's status: the 24
-canonical fields that template reads are listed in
+trap described under "Where truth lives". What it does change is the schema's status: the 53
+canonical fields that template reads (24 from #1580, 29 more from AiSOC #1826,
+which we wrote on 2026-11-11) are listed in
 `docs/agentmetry-event-schema.md`, they are not renamed or moved within 1.x,
 and a change touching one is announced in that discussion before it ships.
 

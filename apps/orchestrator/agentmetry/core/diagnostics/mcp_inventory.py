@@ -277,14 +277,17 @@ def collect(project: Path | None = None) -> McpInventory:
     return inv
 
 
-#: Terminal control characters (ESC, BEL, CSI...) stripped from config-derived
-#: text before it is printed; a cloned repo's .mcp.json must not be able to
-#: rewrite the operator's terminal.
-_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+#: Terminal control characters (ESC, BEL, CSI, the 8-bit C1 set...) stripped
+#: from config-derived text before it is printed; a cloned repo's .mcp.json
+#: must not be able to rewrite the operator's terminal. Line breaks and tabs
+#: become one space: a name carrying a newline would otherwise print a forged
+#: line of its own, such as a fake config digest.
+_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+_LINE_BREAKS = re.compile(r"[\t\n\r\u2028\u2029]+")
 
 
 def _term_clean(text: Any) -> str:
-    return _CONTROL_CHARS.sub("", str(text))
+    return _CONTROL_CHARS.sub("", _LINE_BREAKS.sub(" ", str(text)))
 
 
 def summary_lines(inv: McpInventory) -> list[str]:
