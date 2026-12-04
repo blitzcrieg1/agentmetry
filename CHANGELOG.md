@@ -13,6 +13,16 @@ to tell whether two weeks measured the same rules. The lines for 0.14.0 to
 
 ## [Unreleased]
 
+### Fixed
+
+- **A fresh install answered 500 on every API request.** `opentelemetry-api`
+  1.46.0, released 2026-12-04, made `get_logger` keyword-only, and FastAPI
+  0.165.1, which depends on it for its built-in telemetry, still calls it
+  positionally. Any install resolved on or after that date raised `TypeError`
+  inside every request, and CI failed 126 tests on `master`. The package now
+  requires `opentelemetry-api<1.46` until FastAPI ships a compatible release.
+  Installs resolved before then were not affected.
+
 ### Added
 
 - Reader-only entity correlation for #539. An additive canonical schema 1.4.0

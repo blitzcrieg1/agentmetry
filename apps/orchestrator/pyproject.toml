@@ -40,6 +40,13 @@ dependencies = [
     # bundled server failed on first run (issue #138). Lift this when that
     # import is ported to the 2.x API, not before.
     "mcp>=1.2,<2",
+    # Not imported here: FastAPI 0.165 depends on it for its built-in telemetry.
+    # opentelemetry-api 1.46.0 (2026-12-04) made `get_logger` keyword-only, and
+    # FastAPI 0.165.1 still calls it positionally, so every request raised
+    # TypeError on a fresh install and the API answered 500. Lift this when a
+    # FastAPI release calls it by keyword
+    # (open-telemetry/opentelemetry-python#6017, fastapi/fastapi#16870).
+    "opentelemetry-api<1.46",
     # Windows ships no IANA timezone database, so `zoneinfo` cannot resolve
     # AGENTMETRY_BUSINESS_TZ there without this. Without it the off-hours rule
     # silently fell back to UTC and produced wrong findings on the platform this
