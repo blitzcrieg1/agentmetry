@@ -28,6 +28,7 @@ the benchmark corpus emits, for reference only.
 | `approval-denied-then-executed` | critical | (tactic TA0005) |
 | `rapid-tool-denials` | high | T1562 |
 | `guard-egress-denied` | high | T1071 |
+| `credential-read-bound-egress` (experimental) | critical | T1552.001, T1041; AML.T0086 (ATLAS) |
 | `credential-exfil` | critical | T1552.004, T1071.001 |
 | `credential-read-then-egress` | critical | T1552.004, T1071.001 |
 | `credential-read-then-cloud-api` | critical | T1552.004, T1078 |
@@ -48,6 +49,11 @@ the benchmark corpus emits, for reference only.
 | `mcp-schema-change-then-use` | high | AML.T0109 (ATLAS) |
 | `discovery-then-collect` | medium | T1083, T1005 |
 | `off-hours-activity` | medium | from the triggering event |
+
+The experimental `credential-read-bound-egress` reader uses explicit matching
+file digests with no sequence timeout. It fires on nothing in today's trails
+until a producer stamps a digest. Existing A1 handling accepts its detection
+events without a separate KQL implementation.
 
 ### A1: Agentmetry detection (critical or high)
 

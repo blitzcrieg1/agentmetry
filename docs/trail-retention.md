@@ -46,6 +46,27 @@ Archived segments are ordinary files: compress or copy them to cold storage
 as you would any log, **but keep them where the trail can find them, or
 verification fails**. That failure is deliberate: see below.
 
+## Derived entity index
+
+`audit-entity-index.db`, beside the configured audit database, retains the
+entities, event edges and digest observations derived from the trail. It grows
+with the indexed trail, including events without file digests. The eight entity
+kinds remain indexed; they have no automatic TTL or LRU eviction.
+
+Rotating, archiving or pruning source segments does not prune this index.
+Already indexed observations can therefore outlive the JSONL segments they
+came from. When intentionally removing that history, stop the recorder and
+remove the derived entity index too. The next historical detections query
+rebuilds it from the source segments that remain; deleted segments cannot be
+recovered. Allow disk space for both the retained trail and the derived index.
+
+Live events without a valid file digest do not open this index. Digest-bearing
+live events add only their own observation and never sync historical segments.
+Full backfill happens on historical detection queries, outside the HTTP event
+loop. An index storage failure is logged and leaves ordinary ingest and the
+other detections available; indexed entity correlation is unavailable until
+the index can be read or rebuilt.
+
 ## What does not ship: retention (deleting old segments)
 
 Deleting a segment removes evidence and changes what the remaining trail can

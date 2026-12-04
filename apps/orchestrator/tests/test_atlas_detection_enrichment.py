@@ -120,7 +120,7 @@ def test_a_detection_carrying_atlas_is_schema_1_2_0():
     event = build_detection_event(detection, _adi_session()[0])
 
     assert "atlas" in event["detection"]
-    assert event["schema_version"] == "1.3.0"
+    assert event["schema_version"] == "1.4.0"
 
 
 def test_the_block_sits_beside_the_finding_not_at_the_top_level():
@@ -205,18 +205,20 @@ def test_no_other_built_in_rule_is_mapped(rule_id: str):
     assert "atlas" not in event["detection"]
 
 
-def test_exactly_two_built_in_rules_are_mapped():
+def test_exactly_three_built_in_rules_are_mapped():
     """A guard on scope, not on correctness.
 
     Adding an entry should be a decision somebody makes on purpose, with an id
     resolved against the pinned release. If this number moves, the mapping
     grew, and this test is where that gets noticed.
 
+    The digest-joined rule reuses AML.T0086, already pinned for tool egress.
     The second entry arrived with #317's `mcp-schema-change-then-use`: the
     issue names AML.T0109 for it, and the id was already resolved against the
     pinned 2026.07 release for the `mcp_schema` event block it pairs with.
     """
     assert set(DETECTION_ATLAS) == {
+        "credential-read-bound-egress",
         "untrusted-input-then-risky-action",
         "mcp-schema-change-then-use",
     }
