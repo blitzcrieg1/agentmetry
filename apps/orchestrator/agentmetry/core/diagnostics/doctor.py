@@ -50,6 +50,9 @@ class DoctorReport:
     #: in the observed window. Configured is a file check; these are not.
     hooks_last_seen: dict[str, str | None] = field(default_factory=dict)
     hooks_silent: list[str] = field(default_factory=list)
+    #: Agents present here that no adapter records (hook_coverage.UNRECORDABLE).
+    #: Kept apart from `hooks`, whose vocabulary promises an install can fix it.
+    hooks_unrecordable: list[str] = field(default_factory=list)
     #: The trail the recorder answering on the configured port writes, when it
     #: is not this install's. Checks that read install-local state then describe
     #: this install, not the recorder that is running (#340).
@@ -365,6 +368,30 @@ def _check_hooks_installed(report: DoctorReport) -> None:
             "hooks",
             "No supported agent found on this machine, so nothing is being "
             "recorded through hooks.",
+        )
+
+
+def _check_unrecordable(report: DoctorReport) -> None:
+    """Name agents that are on this machine and that nothing here can record.
+
+    Mistral Vibe ran a 25-agent repository review on the dogfood machine on
+    2026-12-01 and the trail holds no event from it, while this check said
+    nothing, because the coverage registry lists only agents with an adapter.
+    A gap the recorder knows about and does not mention reads as coverage.
+
+    A warning, and its own code, rather than part of `hooks`: `hooks install`
+    cannot fix it, and saying so is the point.
+    """
+    from agentmetry.core.diagnostics import hook_coverage
+
+    found = hook_coverage.unrecordable()
+    report.hooks_unrecordable = [agent.surface.name for agent in found]
+    for agent in found:
+        report.warn(
+            "hooks_unrecordable",
+            f"{agent.label} is on this machine ({agent.surface.directory()}), and Agentmetry "
+            f"has no adapter for it yet, so none of its tool calls are recorded. "
+            f"`agentmetry hooks install` cannot fix this. Support is tracked in {agent.tracking}",
         )
 
 
@@ -789,19 +816,33 @@ def _check_spool(report: DoctorReport) -> None:
     from agentmetry.core.audit.spool import (
         MAX_AGE_SECONDS,
         expired_path,
+        rejected_path,
         spool_depth,
         spool_oldest_age_seconds,
     )
 
     depth = spool_depth()
     quarantined = expired_path()
+    # Rows the drain refused for a missing or bad signature. A hook running an
+    # older runtime than the recorder writes these, and so does anyone forging
+    # events, so the operator has to look rather than be told which.
+    rejected = rejected_path()
+    rejected_note = (
+        f". Rows without a valid signature were set aside unreplayed: {rejected}"
+        " (hooks on an older runtime than the recorder write these)"
+        if rejected.is_file()
+        else ""
+    )
 
     if depth == 0:
         if quarantined.is_file():
             report.warn(
                 "spool",
-                f"Spool empty, but past events were quarantined unreplayed: {quarantined}",
+                f"Spool empty, but past events were quarantined unreplayed: {quarantined}"
+                + rejected_note,
             )
+        elif rejected_note:
+            report.warn("spool", "Spool empty" + rejected_note)
         else:
             # An empty spool means nothing is waiting, not that capture works:
             # a machine with no hooks and no recorder has an empty spool too.
@@ -819,10 +860,10 @@ def _check_spool(report: DoctorReport) -> None:
         else:
             message += f". The oldest become unreplayable in {remaining:.0f}h"
         message += ". Is the orchestrator running and reachable at the hook's base URL?"
-        report.fail("spool", message)
+        report.fail("spool", message + rejected_note)
         return
 
-    report.warn("spool", message)
+    report.warn("spool", message + rejected_note)
 
 
 def _check_manifests(report: DoctorReport) -> None:
@@ -1155,6 +1196,7 @@ def run_doctor(
     _check_health_endpoint(report, recorder_url)
     _check_forwarding(report, recorder_url)
     _check_hooks_installed(report)
+    _check_unrecordable(report)
     _check_observed(report)
     _check_codex_sandbox(report)
     _check_mcp(report)
@@ -1199,6 +1241,7 @@ def report_payload(report: DoctorReport) -> dict:
         "hooks": dict(report.hooks),
         "hooks_last_seen": dict(report.hooks_last_seen),
         "hooks_silent": list(report.hooks_silent),
+        "hooks_unrecordable": list(report.hooks_unrecordable),
         "other_install_trail": report.other_install_trail,
         "trail_scope": report.trail_scope,
         "policy": {

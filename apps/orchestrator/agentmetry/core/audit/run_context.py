@@ -20,6 +20,18 @@ def _orchestrator_os() -> str:
     return oid.os_operator()
 
 
+#: What a client over HTTP may claim as its source. Anything else is clamped
+#: to empty (recorded as a plain `client` claim): the string used to be taken
+#: verbatim, so a crafted source could steer the recorded provenance label.
+_CLIENT_SOURCES = frozenset({"", "client", oid.CONFIGURED, oid.OS, "local"})
+
+
+def sanitize_client_source(value: object) -> str:
+    """Clamp a client-supplied source string to a known claim, or empty."""
+    text = str(value or "")
+    return text if text in _CLIENT_SOURCES else ""
+
+
 def resolve_operator(client_id: object = "", client_source: object = "") -> tuple[str, str]:
     """The operator id to record, and where it came from (`initiator.operator_source`).
 
@@ -46,7 +58,7 @@ def resolve_operator(client_id: object = "", client_source: object = "") -> tupl
     say so. The legacy `local` a hook up to 0.9.0 sends counts as not stated.
     """
     claimed = oid.stated(client_id)
-    source = str(client_source or "")
+    source = sanitize_client_source(client_source)
     if claimed and source == oid.CONFIGURED:
         return claimed, oid.HOOK_CONFIGURED
     configured = oid.stated(settings.operator_id)
@@ -70,13 +82,13 @@ def operator_from_payload(payload: dict[str, Any]) -> tuple[str, str]:
     """
     op = payload.get("operator")
     if isinstance(op, dict) and oid.stated(op.get("id")):
-        return resolve_operator(op.get("id"), op.get("source"))
+        return resolve_operator(op.get("id"), sanitize_client_source(op.get("source")))
     init = payload.get("initiator")
     if isinstance(init, dict):
         recorded = str(init.get("operator_source") or "")
         if recorded in oid.RECORDED_SOURCES and oid.stated(init.get("operator_id")):
             return str(init["operator_id"]), recorded
-        return resolve_operator(init.get("operator_id"), init.get("operator_source"))
+        return resolve_operator(init.get("operator_id"), sanitize_client_source(init.get("operator_source")))
     return resolve_operator()
 
 

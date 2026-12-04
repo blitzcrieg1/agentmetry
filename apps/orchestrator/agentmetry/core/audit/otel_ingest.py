@@ -21,13 +21,13 @@ Claude Code side (code.claude.com/docs/en/monitoring-usage)::
     OTEL_LOGS_EXPORTER=otlp
     OTEL_EXPORTER_OTLP_PROTOCOL=http/json
     OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+    OTEL_EXPORTER_OTLP_HEADERS=X-API-Key=<key>   # the hooks' key; `agentmetry otel --print-env` prints it
     OTEL_LOG_TOOL_DETAILS=1      # without it, no tool arguments: hash and traits are empty
     OTEL_METRICS_EXPORTER=none   # metrics are aggregates, acknowledged and not mapped
 """
 
 from __future__ import annotations
 
-import gzip
 import json
 import os
 import sys
@@ -37,6 +37,10 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
+import hmac
+import zlib
+
+from agentmetry.core import api_token
 from agentmetry.core.account import account_for_otel
 from agentmetry.hooks.ingest import _hash_tool_args, post_ingest, redact_arguments
 
@@ -44,6 +48,52 @@ from agentmetry.hooks.ingest import _hash_tool_args, post_ingest, redact_argumen
 #: when OTEL_LOG_TOOL_DETAILS is on, and nothing about it needs another host.
 LISTEN_HOST = "127.0.0.1"
 DEFAULT_PORT = 4318
+
+#: A local process that is not the exporter gets this far and no further:
+#: loopback-only is not authentication. With a token configured (the default
+#: once the recorder has booted), POSTs must present it like /audit/ingest.
+def _authorized(handler: BaseHTTPRequestHandler) -> bool:
+    key = api_token.signing_key()
+    if not key:
+        return True  # auth disabled (development only)
+    presented = (handler.headers.get("X-API-Key") or "").encode("utf-8")
+    return hmac.compare_digest(presented, key)
+
+
+#: Body caps: a lying Content-Length must not drive an unbounded read, and a
+#: small gzip body must not expand without bound (decompression bomb).
+MAX_BODY_BYTES = 8 * 1024 * 1024
+MAX_DECOMPRESSED_BYTES = 16 * 1024 * 1024
+
+
+def _read_body(handler: BaseHTTPRequestHandler) -> bytes | None:
+    """Read the request body, capped. None means "too large, already replied"."""
+    try:
+        length = int(handler.headers.get("Content-Length") or 0)
+    except ValueError:
+        return None
+    if length > MAX_BODY_BYTES:
+        return None
+    chunks: list[bytes] = []
+    remaining = length
+    while remaining > 0:
+        chunk = handler.rfile.read(min(remaining, 64 * 1024))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        remaining -= len(chunk)
+        if sum(len(c) for c in chunks) > MAX_BODY_BYTES:
+            return None
+    return b"".join(chunks)
+
+
+def _gunzip_capped(raw: bytes) -> bytes | None:
+    """Decompress with a hard cap on the output size. None means "bomb"."""
+    decomp = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    out = decomp.decompress(raw, MAX_DECOMPRESSED_BYTES + 1)
+    if len(out) > MAX_DECOMPRESSED_BYTES or not decomp.eof:
+        return None
+    return out
 
 #: Documented event types with no canonical home yet: the schema v1.3 input.
 #: `user_prompt` and `assistant_response` would never be forwarded regardless.
@@ -414,8 +464,13 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
         stats: ReceiverStats = self.server.stats  # type: ignore[attr-defined]
         forward: Forward = self.server.forward  # type: ignore[attr-defined]
-        length = int(self.headers.get("Content-Length") or 0)
-        raw = self.rfile.read(length) if length else b""
+        if not _authorized(self):
+            self._reply(401)
+            return
+        raw = _read_body(self)
+        if raw is None:
+            self._reply(413)
+            return
 
         if self.path.startswith("/v1/metrics"):
             # Aggregates, not session events. Acknowledge so the exporter does
@@ -434,9 +489,12 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if (self.headers.get("Content-Encoding") or "").lower() == "gzip":
             try:
-                raw = gzip.decompress(raw)
-            except OSError:
+                raw = _gunzip_capped(raw)
+            except zlib.error:
                 self._reply(400)
+                return
+            if raw is None:
+                self._reply(413)
                 return
         try:
             export = json.loads(raw or b"{}")
@@ -487,15 +545,30 @@ def default_port() -> int:
         return DEFAULT_PORT
 
 
-def claude_env_lines(port: int) -> list[str]:
-    return [
+def claude_env_lines(port: int, *, show_key: bool = False) -> list[str]:
+    """The settings Claude Code needs to export here.
+
+    With a key configured the receiver answers 401 to a POST without it, so
+    the header is part of the setup, not an option. Leaving it out made these
+    lines a setup that failed on every export. `--print-env` is an explicit
+    request for settings to paste, so it shows the key; the startup banner
+    does not, because it lands wherever the receiver's output is captured.
+    """
+    lines = [
         "CLAUDE_CODE_ENABLE_TELEMETRY=1",
         "OTEL_LOGS_EXPORTER=otlp",
         "OTEL_EXPORTER_OTLP_PROTOCOL=http/json",
         f"OTEL_EXPORTER_OTLP_ENDPOINT=http://{LISTEN_HOST}:{port}",
+    ]
+    key = api_token.signing_key()
+    if key:
+        shown = key.decode("utf-8") if show_key else "<key: agentmetry otel --print-env>"
+        lines.append(f"OTEL_EXPORTER_OTLP_HEADERS=X-API-Key={shown}")
+    lines += [
         "OTEL_LOG_TOOL_DETAILS=1",
         "OTEL_METRICS_EXPORTER=none",
     ]
+    return lines
 
 
 def mapping_lines() -> list[str]:

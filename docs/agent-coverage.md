@@ -55,6 +55,7 @@ Captured through the agent's own hooks. Detections apply: **yes** for the nine h
 | GitHub Copilot, CLI and VS Code agent mode | One hooks file in `~/.copilot/hooks/` serves both. Deny is exit code 2. `--managed` writes the CLI's root-owned policy hooks. | supported and tested | [Hooks reference](https://docs.github.com/en/copilot/reference/hooks-reference), [VS Code hooks](https://code.visualstudio.com/docs/agent-customization/hooks) |
 | Grok Build | Local CLI. Hooks in `~/.grok/hooks/*.json`. Deny is `{"decision":"deny"}` or exit code 2. | possible, not built | [Hooks](https://docs.x.ai/build/features/hooks) |
 | Goose | Session database that stores tool calls, plus stdio MCP extensions. | possible, not built | [Logging](https://github.com/block/goose/blob/main/documentation/docs/guides/logs.md) |
+| Mistral Vibe | Hooks in `~/.vibe/hooks.toml` (`pre_tool`, `post_tool`). Deny is `{"decision":"deny"}` on stdout; any other output allows. `doctor` warns when Vibe is installed, since nothing records it yet ([#555](https://github.com/blitzcrieg1/agentmetry/issues/555)). | possible, not built | [Hooks](https://docs.mistral.ai/vibe/code/cli/hooks) |
 
 Notes that keep the status honest:
 

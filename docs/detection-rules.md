@@ -216,3 +216,70 @@ anyone fake this detection.
 So it is not counted in the rule total, not exported to Sigma, and not part of
 any published claim, until a capture surface produces the signal it reads. It
 stays registered so a session that really is autonomous is still caught.
+
+
+## Experimental entity correlation (Phase 1, #539)
+
+`credential-read-bound-egress` is critical when a reported successful sensitive
+file read and reported successful egress share an explicit SHA-256 file digest
+within the same host and `correlation_id`. It accepts either event order and
+has no elapsed-time window. Guard egress additionally requires
+`connection_established: true`. Denied calls and request-phase observations
+cannot complete the match. Existing order-based rules keep their current
+behavior and 240-minute sequence window.
+
+The reader accepts `tool.file_digest` (a 64-hex string), `tool.digests` (a list
+of 64-hex strings), and `net.file_digest` on egress. Uppercase hex is normalized;
+malformed, missing and differing digests stay quiet. `tool.input_hash` is an
+argument fingerprint and is never treated as file identity. Metadata is a
+client report, not independent proof of bytes delivered to a destination.
+
+**This rule fires on nothing in today's trails until a producer stamps a file
+digest.** Phase 1 adds no hook capture, no hashing of file contents and no ingest
+producer support. Digest capture requires its own cost and privacy review.
+The rule remains experimental and is not added to the published Sigma pack.
+
+`audit-entity-index.db`, beside the configured audit database in the data
+directory, derives session, host, agent, account, file digest, destination
+(host:port), hashed MCP server and tool entities from existing canonical JSONL.
+Events link those entities. Only allowlisted identifiers and digest observation
+facts are copied; commands, arguments, paths, file contents and account emails
+are excluded. Identifier values use the existing secret scrubber. MCP server
+names are hashed and already hashed server identifiers remain hashed.
+
+Historical detection queries consume complete appended lines incrementally,
+with the offset committed atomically with the derived edges. Legacy and
+chained JSONL and archived segments are supported. Interrupted final lines are
+retried. This backfill runs outside the HTTP event loop. Live events without
+a valid file digest skip the index entirely. Digest-bearing live events add
+only their own observation and never sync the trail. Historical observations
+not already indexed become available after a historical query backfills them.
+
+Each new digest observation probes the opposite role through a composite SQL
+index and persists the first matching pair for that host session. Subsequent
+lookups retrieve only that pair, avoiding a scan of historical observations
+on each arrival. The pure rule uses hash maps over supplied digests. Artifact
+snapshots use original source rows in the live cache; an older reference
+absent from that cache is marked unavailable rather than reconstructed as a
+source row. An index storage failure is logged without rejecting an already
+recorded event or suppressing the other rules. Historical queries still return
+the detections available from their ordinary trail database input.
+
+The effective correlation window is the retained indexed history for one host
+session, including observations older than the live cache's 500 events. There
+is no automatic TTL or LRU eviction of entity observations. Restart preserves
+that evidence and the existing once-per-session emission checkpoint. The index
+is derived and can be removed while the recorder is stopped, then rebuilt from
+the retained JSONL segments on the next historical query. A rebuild cannot
+recover deleted source segments. Removing source segments alone does not delete
+already indexed observations; remove the derived index too when intentionally
+removing that history. See [trail retention](trail-retention.md#derived-entity-index)
+for index growth and retention behavior.
+
+ATT&CK: T1552.001 (Credentials In Files) and T1041 (Exfiltration Over C2 Channel).
+ATLAS: AML.T0086 (Exfiltration via AI Agent Tool Invocation), using the existing
+2026.07 mapping. The digest binds the file identity, not attacker intent.
+The three synthetic corpus cases cover matching, absent and differing egress
+digests beyond the sequence window. Private recorded-history replay remains a
+maintainer-run gate before merge. The ruleset fingerprint includes the entity
+reader so later digest-classification changes invalidate the freeze check.

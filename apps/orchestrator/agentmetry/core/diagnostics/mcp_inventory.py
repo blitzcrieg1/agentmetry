@@ -277,6 +277,19 @@ def collect(project: Path | None = None) -> McpInventory:
     return inv
 
 
+#: Terminal control characters (ESC, BEL, CSI, the 8-bit C1 set...) stripped
+#: from config-derived text before it is printed; a cloned repo's .mcp.json
+#: must not be able to rewrite the operator's terminal. Line breaks and tabs
+#: become one space: a name carrying a newline would otherwise print a forged
+#: line of its own, such as a fake config digest.
+_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+_LINE_BREAKS = re.compile(r"[\t\n\r\u2028\u2029]+")
+
+
+def _term_clean(text: Any) -> str:
+    return _CONTROL_CHARS.sub("", _LINE_BREAKS.sub(" ", str(text)))
+
+
 def summary_lines(inv: McpInventory) -> list[str]:
     """Operator-facing report. Never prints env values or absolute project paths."""
     if not inv.files_read and not inv.unreadable:
@@ -290,11 +303,13 @@ def summary_lines(inv: McpInventory) -> list[str]:
     lines = [f"{len(inv.servers)} MCP server(s) across {len(inv.files_read)} config file(s)"]
     for server in inv.servers:
         target = server.url or " ".join(filter(None, (server.command, *server.args)))
-        lines.append(f"  [{server.agent}/{server.transport}] {server.name}: {target[:88]}")
+        # Config files come from the repo being audited: strip terminal control
+        # sequences before rendering names, commands and findings (#sunfire CWE-117).
+        lines.append(f"  [{server.agent}/{server.transport}] {_term_clean(server.name)}: {_term_clean(target)[:88]}")
         for finding in server.findings():
-            lines.append(f"      ! {finding}")
+            lines.append(f"      ! {_term_clean(finding)}")
     for path, exc in inv.unreadable:
-        lines.append(f"  ? unreadable: {Path(path).name} ({exc[:60]})")
+        lines.append(f"  ? unreadable: {_term_clean(Path(path).name)} ({_term_clean(exc)[:60]})")
     if inv.servers:
         lines.append(f"  config digest: {inv.digest()[:16]}")
     return lines

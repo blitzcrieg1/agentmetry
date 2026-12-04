@@ -131,11 +131,20 @@ def write_ingest_token(token: str, path: Path | None = None) -> Path:
     Otherwise it is owner-only like the full token. Replaced atomically, so a
     hook never reads half a token.
     """
+    import logging
     import subprocess  # ACL work only; the hook reads tokens on every call
     target = path or ingest_token_path()
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(target.name + ".tmp")
     tmp.write_text(token, encoding="utf-8")
+    # Never leave the token world-readable, even for the seconds between the
+    # write and the rename: the temp file is created with the final mode.
+    try:
+        if os.name != "nt":
+            os.chmod(tmp, 0o600)
+    except OSError:
+        logger = logging.getLogger(__name__)
+        logger.warning("Could not set 0600 on the ingest-token temp file %s", tmp)
     os.replace(tmp, target)
     try:
         if os.environ.get("AGENTMETRY_TOKEN_SHARED", "").strip().lower() not in _TRUTHY:
@@ -151,8 +160,31 @@ def write_ingest_token(token: str, path: Path | None = None) -> Path:
             # hook running as another user falls back to AGENTMETRY_API_KEY.
             os.chmod(target, 0o600)
     except (OSError, subprocess.SubprocessError):
-        pass
+        # A token file that stayed group/world-readable must be visible to the
+        # operator, not silently swallowed: `doctor` also checks is_private().
+        logging.getLogger(__name__).warning(
+            "Could not restrict permissions on the ingest token %s; "
+            "run `agentmetry doctor` to check", target,
+        )
     return target
+
+
+def signing_key() -> bytes:
+    """The shared secret used to authenticate hook-spool rows, or empty.
+
+    Same precedence on both sides (hook and recorder): the configured
+    AGENTMETRY_API_KEY, then the ingest-only token, then the full token.
+    Empty means auth is disabled (development only); the spool drain then
+    accepts unsigned rows, matching the unauthenticated HTTP ingest.
+    """
+    configured = os.environ.get("AGENTMETRY_API_KEY", "").strip()
+    if configured:
+        return configured.encode("utf-8")
+    ingest = read_token(ingest_token_path())
+    if ingest:
+        return ingest.encode("utf-8")
+    full = read_token()
+    return full.encode("utf-8") if full else b""
 
 
 def ensure_ingest_token(path: Path | None = None) -> str:

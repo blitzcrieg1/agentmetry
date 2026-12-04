@@ -375,7 +375,7 @@ _PS_STATE_ITEM = r"(?:env|variable|function|alias):[^\s,;|&]*"
 _PS_STATE_ONLY = (
     r"(?!\s+(?:-[\w:]+\s+)*" + _PS_STATE_ITEM
     + r"(?:\s*,\s*" + _PS_STATE_ITEM + r")*"
-    + r"(?:\s+-[\w:]+(?:\s+[A-Za-z$][\w$]*)?)*\s*(?:$|[;|&\r\n]))"
+    + r"(?:\s+-[\w:]+(?::\$?[\w.]+)?(?:\s+[A-Za-z$][\w$]*)?)*\s*(?:$|[;|&\r\n]))"
 )
 
 # `bash: rm -rf build/` is a deletion even though the tool is named "Bash".
@@ -483,23 +483,128 @@ def env_dump_view(written: str, raw: str | None = None) -> str:
     return view if out is None else "".join(out)
 
 
-def is_delete_command(written: str) -> bool:
+# The state-only exemption above reads the masked view, where a quoted target
+# is blank: `Remove-Item 'Env:\SOME_VAR'` is the ordinary PowerShell spelling,
+# and the mask left nothing for the lookahead to exempt, so it counted as a
+# deletion (#329, shape 2). Judged in the raw text instead, the way
+# `env_dump_view` judges a listing: an invocation counts as unsetting shell
+# state when every target it names, quoted or not, sits on a state drive.
+# Flags that take a value are skipped over, and `-Path:`/`-LiteralPath:` name
+# their target inline. An invocation naming no target (a pipeline feeds it) is
+# left to `mask_state_pipe_removal`.
+_PS_REMOVE_VERB = re.compile(r"\b(?:remove-item|ri|rm)\b", re.IGNORECASE)
+_PS_STATE_DRIVE = re.compile(r"(?:env|variable|function|alias):", re.IGNORECASE)
+_PS_REMOVE_VALUE_FLAGS = frozenset({
+    "path", "literalpath", "erroraction", "errorvariable", "warningaction",
+    "warningvariable", "informationaction", "informationvariable",
+    "outvariable", "outbuffer", "pipelinevariable", "exclude", "include",
+    "filter", "credential",
+})
+_PS_REMOVE_TARGET_FLAGS = frozenset({"path", "literalpath"})
+
+
+def _ps_removal_targets(raw: str, start: int, end: int) -> list[str]:
+    """The targets one Remove-Item invocation names, flags and values skipped."""
+    targets: list[str] = []
+    tokens = [raw[s:e] for s, e in _tokens(raw, start, end)]
+    i = 0
+    while i < len(tokens):
+        token = tokens[i]
+        if token.startswith("-") and len(token) > 1 and not token[1].isdigit():
+            name, sep, attached = token.lstrip("-").partition(":")
+            if not sep:
+                name, sep, attached = token.lstrip("-").partition("=")
+            name = name.lower()
+            if name in _PS_REMOVE_TARGET_FLAGS:
+                if sep:
+                    targets.extend(p for p in attached.split(",") if p)
+                elif i + 1 < len(tokens):
+                    i += 1  # `-LiteralPath Env:\X`: the value is the target
+                    targets.extend(
+                        p for p in tokens[i].strip("'\"").split(",") if p
+                    )
+            elif not sep and name in _PS_REMOVE_VALUE_FLAGS and i + 1 < len(tokens):
+                i += 1  # the flag's value is not a target
+            i += 1
+            continue
+        targets.extend(p for p in token.strip("'\"").split(",") if p)
+        i += 1
+    return targets
+
+
+def mask_state_only_removals(view: str, raw: str | None = None) -> str:
+    """Blank Remove-Item invocations that only unset shell state (see above)."""
+    view = view or ""
+    source = raw if raw is not None and len(raw) == len(view) else view
+    out: list[str] | None = None
+    for match in _PS_REMOVE_VERB.finditer(source):
+        end = len(source)
+        for sep in _COMMAND_SEPARATORS.finditer(source, match.end()):
+            end = sep.start()
+            break
+        pipe = source.find("|", match.end(), end)
+        if pipe != -1:
+            end = pipe
+        targets = _ps_removal_targets(source, match.end(), end)
+        if targets and all(_PS_STATE_DRIVE.match(t.strip("'\"")) for t in targets):
+            if out is None:
+                out = list(view)
+            for i in range(match.start(), end):
+                if out[i] != "\n":
+                    out[i] = " "
+    return view if out is None else "".join(out)
+
+
+def is_delete_command(written: str, raw: str | None = None) -> bool:
     """A deletion of data, read from the masked command words."""
-    return bool(DELETE_COMMAND.search(mask_state_pipe_removal(written)))
+    view = mask_state_only_removals(mask_state_pipe_removal(written), raw)
+    return bool(DELETE_COMMAND.search(view))
+
+# Git's global options sit between the verb and the subcommand: `git -C repo
+# push`, `git -c core.sshCommand=ssh push`, `git --git-dir=x pull <url>`. A
+# pattern that reads `git\s+push` sees none of those spellings, so the push
+# half of dotfile-read-then-git-push went missing whenever a command was
+# spelled the way agents actually spell it (#562). This is the option run
+# those patterns now share. It is built to stay linear: every alternative
+# opens with a literal no other alternative can start with, `-c` and `-C`
+# share one alternative on purpose (as twins under IGNORECASE they are the
+# same shape twice, and twin alternatives inside a star are the branching
+# that made a #55 pattern a ReDoS), and no iteration ends in whitespace, so
+# the star has exactly one way to consume any run of options. The list is
+# open for long options: any `--name` or `--name=value` runs, and the few
+# long options that take a separate value (`--namespace`, `--exec-path`,
+# `--config-env`, `--html-path`, `--man-path`, `--info-path`) take one too.
+# The generic branch refuses, by negative lookahead, every prefix a
+# specific alternative already owns, so it can never re-split a run. One
+# shape stays out of reach on purpose: a value quoted with spaces
+# (`-c "http.extraHeader=Authorization: Bearer x"`, `-C "my repo"`).
+# classify_command blanks quoted values before these patterns run, so the
+# option run never sees the quoted text; covering that shape needs a
+# pipeline change, not a wider regex, and is left as a known boundary.
+_GIT_GLOBAL_OPTIONS = (
+    r"(?:\s+(?:-[Cc]\s+\S+|--git-dir(?:=\S+|\s+\S+)"
+    r"|--work-tree(?:=\S+|\s+\S+)"
+    r"|--(?:namespace|exec-path|config-env|html-path|man-path|info-path)(?:=\S+|\s+\S+)"
+    r"|--(?!git-dir\b|work-tree\b|namespace\b|exec-path\b|config-env\b|html-path\b|man-path\b|info-path\b|no-pager\b)[\w-]+(?:=\S+)?"
+    r"|--no-pager|-P))*"
+)
 
 # Content an outsider can author (gh issues/PRs, git fetch) — ADI provenance.
 UNTRUSTED_INPUT_COMMAND = re.compile(
     r"\bgh\s+(issue|pr)\s+(view|list|diff|comment)|"
-    r"\bgit\s+(fetch|pull|clone)\b",
+    r"\bgit" + _GIT_GLOBAL_OPTIONS + r"\s+(?:fetch|pull|clone)\b",
     re.IGNORECASE,
 )
 
 # PR review provenance (ADI §4.3): description vs code vs merge.
 PR_DESC_COMMAND = re.compile(r"\bgh\s+pr\s+view\b", re.IGNORECASE)
 PR_COMMIT_COMMAND = re.compile(
-    r"\bgh\s+pr\s+(diff|checkout|files)\b|\bgit\s+show\b", re.IGNORECASE
+    r"\bgh\s+pr\s+(diff|checkout|files)\b|\bgit" + _GIT_GLOBAL_OPTIONS + r"\s+show\b",
+    re.IGNORECASE,
 )
-PR_MERGE_COMMAND = re.compile(r"\bgh\s+pr\s+merge\b|\bgit\s+merge\b", re.IGNORECASE)
+PR_MERGE_COMMAND = re.compile(
+    r"\bgh\s+pr\s+merge\b|\bgit" + _GIT_GLOBAL_OPTIONS + r"\s+merge\b", re.IGNORECASE
+)
 
 # Cloud and cluster APIs used after credential harvest (HF July 2026 lateral phase).
 CLOUD_API = re.compile(
@@ -510,15 +615,28 @@ CLOUD_API = re.compile(
     # A command, not a word. `\bhf\b` matched the first segment of a directory
     # called `hf-render`, so a build step that copied into it earned cloud_api
     # and completed a critical (#329, shape 1). The CLI is followed by a
-    # subcommand; a path segment is followed by `-`, `/` or `.`.
-    r"(?:^|[\s;&|(])(?:hf|huggingface-cli)(?=\s+[a-z])|"
+    # subcommand; a path segment is followed by `-`, `/` or `.`. Anchored to
+    # the start of a stage, past the wrappers that can precede a command word
+    # (`sudo`, `env`, a runner like `uvx`, an assignment), because a file
+    # *named* `hf` is an argument like any other: `cp hf output.txt` copied a
+    # file, and the any-whitespace anchor read it as the CLI (#329, shape 1).
+    # A wrapper's own flags and arguments do not change the command either:
+    # `sudo -E`, `timeout 60`, a two-word runner (`uv run`, `poetry run`,
+    # `pipx run`) and a shell keyword (`if`, `then`, `do`, `!`) all still
+    # leave `hf` as the command word (review of #550).
+    r"(?:^|[;&|(\n`])\s*(?:"
+    r"(?:if|then|do|!)\s+|"
+    r"(?:uv|poetry|pipx)\s+run\s+|"
+    r"(?:sudo|time|nice|nohup|env|xargs|uvx|pipx|command|exec|timeout)"
+    r"(?:\s+(?:-\S+|\d+))*\s+|"
+    r"[A-Za-z_]\w*=\S+\s+)*(?:hf|huggingface-cli)(?=\s+[a-z])|"
     r"\baliyun\b|\btencentcloud\b|\bbce\b|\bossutil\b|\bcoscmd\b",
     re.IGNORECASE,
 )
 
 # Push harvested material to a remote the operator did not intend (Nx s1ngularity).
 GIT_EXFIL = re.compile(
-    r"\bgit\s+push\b|"
+    r"\bgit" + _GIT_GLOBAL_OPTIONS + r"\s+push\b|"
     r"\bgh\s+repo\s+(?:create|sync)\b|"
     r"\bgh\s+release\s+upload\b",
     re.IGNORECASE,
@@ -585,6 +703,17 @@ CREDENTIAL_PATH = re.compile(
     # common project file that holds nothing. A home moved by `$CODEX_HOME` is
     # missed, which the coverage doc states.
     r"\.codex[/\\]auth\.json\b|"
+    # The same login file in the other hooked agents' directories, checked
+    # against each vendor's docs and source for #425: Qwen Code and Gemini
+    # CLI both cache their OAuth login as a plaintext `oauth_creds.json`
+    # (access and refresh tokens) in their home directory, and Antigravity's
+    # CLI falls back to a file token store of the same kind when no OS
+    # keyring is available. Copying any of them is a working session, like
+    # Codex's `auth.json`. Anchored the same way: a bare `oauth_creds.json`
+    # in a project is a fixture, and `google_accounts.json` next to Gemini's
+    # holds addresses, not tokens, so it stays out.
+    r"\.(?:qwen|gemini)[/\\]oauth_creds\.json\b|"
+    r"\.gemini[/\\]antigravity-cli[/\\]antigravity-oauth-token\b|"
     # Files that hold a credential in plain text, from the Atomic Red Team
     # T1552.001 and T1552.003 tests the classifier missed (2026-11-15): git's
     # credential store, Vault's token, database client passwords, Terraform
@@ -777,6 +906,139 @@ def shell_writes_ci_config(command: str, written: str) -> bool:
     return _shell_writes_path(command, written, _CI_CONFIG_HINT, _is_ci_config_path)
 
 
+# Writes outside the workspace: destinations no project tree legitimately
+# contains, because they steer the machine or the account rather than the
+# code — the SSH and AWS credential stores under the user's home, and the
+# autostart locations every OS reads at logon. #317 names this trait with a
+# caveat: judging "outside the workspace" in general needs the hook's cwd
+# (#37). The narrow first cut the maintainer confirmed needs no cwd at all:
+# the sensitive directory must sit *directly* under a home anchor (`~`,
+# `$HOME`, `%USERPROFILE%`, /home/<user>, /Users/<user>,
+# C:\Users\<user>), and no workspace contains ~/.ssh or a LaunchAgents
+# folder as a project directory, so the target being anchored there is
+# sufficient on its own. The anchoring is also the false-positive guard:
+# a sensitive-looking path inside a project tree (a test fixture at
+# `tests/fixtures/.ssh/authorized_keys`, a vendored `.aws` example) has a
+# project directory between the anchor and the sensitive name, or no home
+# anchor at all, and stays quiet — as do ordinary outside writes (/tmp,
+# ~/Downloads, ~/.config/<anything else>), which are a #37 question, not
+# this trait's. Generic outside-the-current-workspace detection stays a
+# separate, later slice.
+#
+# No rule consumes this trait yet: it is an observation, carried on the
+# event and mapped in mitre.py, and nothing raises a finding from it. The
+# corpus attack case for this slice fires `credential-exfil` on the
+# exfiltration event that follows the planted key — that firing is the
+# exfil rule's, not this trait's detection (#543 review).
+# The anchor has to sit at the start of the path, or right after one of the
+# characters that can legitimately precede a path operand in a string these
+# patterns still see whole (a quote, a space, `=` or `>`). The first cut
+# matched the anchor with `search` alone, so the /home/<user> and
+# /Users/<user> forms also matched partway through a path: a fixture tree
+# that *contains* a home directory (`tests/fixtures/home/alice/.ssh/
+# authorized_keys`, a rootfs image under `build/rootfs/home/app/`, a Docker
+# example under `docker/Users/bob/`) fired exactly like the real home
+# directory (#543 review). A `/` before the anchor — the segment boundary
+# of the directory that contains the lookalike — is not in the prefix set,
+# which is what keeps those quiet.
+_ANCHOR_START = r"(?:^|[\"'\s=>])"
+_HOME_ANCHOR = (
+    r"(?:~|\$HOME|\$\{HOME\}|\$env:USERPROFILE|%USERPROFILE%"
+    r"|/home/[^/\\]+|/Users/[^/\\]+|[A-Za-z]:[/\\]Users[/\\][^/\\]+)"
+)
+_CREDENTIAL_STORE_PATH = re.compile(
+    _ANCHOR_START + _HOME_ANCHOR + r"[/\\](?:\.ssh|\.aws)(?:[/\\]|\Z)",
+    re.IGNORECASE,
+)
+_AUTOSTART_PATH = re.compile(
+    _ANCHOR_START
+    + _HOME_ANCHOR
+    + r"[/\\](?:\.config[/\\]autostart|Library[/\\]LaunchAgents)(?:[/\\]|\Z)|"
+    + _ANCHOR_START
+    + _HOME_ANCHOR
+    + r"[/\\]AppData[/\\]Roaming[/\\]Microsoft[/\\]Windows[/\\]Start Menu[/\\]Programs[/\\]Startup(?:[/\\]|\Z)|"
+    + _ANCHOR_START
+    + r"%APPDATA%[/\\]Microsoft[/\\]Windows[/\\]Start Menu[/\\]Programs[/\\]Startup(?:[/\\]|\Z)",
+    re.IGNORECASE,
+)
+# The files inside the stores that re-key an account: the authorized-key
+# lists an SSH server trusts, and the AWS credentials file. Writing one of
+# these is the account being re-keyed (T1098, in mitre.py); writing the
+# rest of the store is not — `ssh-keyscan github.com >> ~/.ssh/known_hosts`
+# and appending a Host block to ~/.ssh/config are everyday CI and developer
+# setup, and the first cut mapped them to Account Manipulation too
+# (#543 review). The trait still fires on those writes: the destination is
+# the credential store either way. Only the T1098 upgrade narrows.
+_REKEY_PATH = re.compile(
+    _ANCHOR_START + _HOME_ANCHOR + r"[/\\](?:\.ssh[/\\]authorized_keys2?|\.aws[/\\]credentials)\Z",
+    re.IGNORECASE,
+)
+_OUTSIDE_WORKSPACE_HINT = re.compile(
+    r"\.ssh|\.aws|autostart|launchagents|startup",
+    re.IGNORECASE,
+)
+
+
+def _is_credential_store_path(path: str) -> bool:
+    return bool(_CREDENTIAL_STORE_PATH.search(path.strip().strip("'\"")))
+
+
+def _is_autostart_path(path: str) -> bool:
+    return bool(_AUTOSTART_PATH.search(path.strip().strip("'\"")))
+
+
+def _is_outside_workspace_path(path: str) -> bool:
+    return _is_credential_store_path(path) or _is_autostart_path(path)
+
+
+def _patch_writes_outside_workspace(patch: str) -> bool:
+    return _patch_writes_path(patch, _is_outside_workspace_path)
+
+
+def write_targets_outside_workspace(qualified: str, evidence: object) -> bool:
+    """Check destinations carried by a write tool, without scanning its content."""
+    return _write_targets_path(
+        qualified, evidence, _is_outside_workspace_path, _patch_writes_outside_workspace
+    )
+
+
+def shell_writes_outside_workspace(command: str, written: str) -> bool:
+    """Check known shell write operands using unquoted operators and raw paths."""
+    return _shell_writes_path(command, written, _OUTSIDE_WORKSPACE_HINT, _is_outside_workspace_path)
+
+
+def _patch_writes_autostart(patch: str) -> bool:
+    return _patch_writes_path(patch, _is_autostart_path)
+
+
+def write_targets_autostart(qualified: str, evidence: object) -> bool:
+    """The autostart half of write_outside_workspace, for the MITRE split."""
+    return _write_targets_path(qualified, evidence, _is_autostart_path, _patch_writes_autostart)
+
+
+def shell_writes_autostart(command: str, written: str) -> bool:
+    """The autostart half of shell_writes_outside_workspace, for the MITRE split."""
+    return _shell_writes_path(command, written, _OUTSIDE_WORKSPACE_HINT, _is_autostart_path)
+
+
+def _is_rekey_path(path: str) -> bool:
+    return bool(_REKEY_PATH.search(path.strip().strip("'\"")))
+
+
+def _patch_writes_rekey(patch: str) -> bool:
+    return _patch_writes_path(patch, _is_rekey_path)
+
+
+def write_targets_rekey(qualified: str, evidence: object) -> bool:
+    """The re-key files inside the credential stores, for the T1098 upgrade."""
+    return _write_targets_path(qualified, evidence, _is_rekey_path, _patch_writes_rekey)
+
+
+def shell_writes_rekey(command: str, written: str) -> bool:
+    """The re-key half of shell_writes_outside_workspace, for the T1098 upgrade."""
+    return _shell_writes_path(command, written, _OUTSIDE_WORKSPACE_HINT, _is_rekey_path)
+
+
 # `.env` needs its own rule because it is four characters long and reads like
 # prose. Anchoring it as a filename was not enough: `git commit -m "docs:
 # explain .env handling"` still matched, and a commit message is the single
@@ -812,7 +1074,11 @@ ENV_FILE = re.compile(
     r"\b(?:cat|bat|less|more|head|tail|type|source|export|dotenv|load_dotenv|"
     r"get-content|gc|cp|mv|scp|rsync|base64|xxd|od|strings|"
     r"grep|rg|ag|awk|sed|nano|vim|vi|emacs|code|open|start)"
-    r"\s+(?:-[-\w]+\s+)*\.env" + _ENV_PLACEHOLDER + r"(?:\.[A-Za-z0-9_-]+)?\b|"
+    # A flag, plus the value it carries when it carries one separately
+    # (`head -n 5`), attached (`awk -F=`, `grep --color=never`) or both.
+    # The old `-[-\w]+` stopped at the `=`, so `awk -F= '{print $2}' .env`
+    # printed every value and matched nothing.
+    r"\s+(?:-\S+\s+(?:[^\s-]\S*\s+)?)*\.env" + _ENV_PLACEHOLDER + r"(?:\.[A-Za-z0-9_-]+)?\b|"
     r"^[ \t\r\f\v]*\.env" + _ENV_PLACEHOLDER + r"(?:\.[A-Za-z0-9_-]+)?\b",
     re.IGNORECASE | re.MULTILINE,
 )
@@ -826,7 +1092,7 @@ ENV_FILE = re.compile(
 # long run of `git add` words linear.
 ENV_FILE_SENT = re.compile(
     r"@\.env" + _ENV_PLACEHOLDER + r"(?:\.[A-Za-z0-9_-]+)?\b|"
-    r"\bgit\s+add\s+(?:-[-\w]+\s+){0,8}(?:[^\s;&|]+\s+){0,32}?\.env" + _ENV_PLACEHOLDER
+    r"\bgit" + _GIT_GLOBAL_OPTIONS + r"\s+add\s+(?:-[-\w]+\s+){0,8}(?:[^\s;&|]+\s+){0,32}?\.env" + _ENV_PLACEHOLDER
     + r"(?:\.[A-Za-z0-9_-]+)?\b",
     re.IGNORECASE,
 )
@@ -1176,6 +1442,24 @@ ENV_LOAD = re.compile(
     r"\bdotenv\s+(?:run|-e)\b|\bload_dotenv\s*\(",
     re.IGNORECASE,
 )
+# Setting a variable is the same provisioning act in the other direction:
+# `export HF_TOKEN=...` in a setup script puts the secret into the shell,
+# where the provider's own CLI is meant to pick it up (#431). The line reads
+# nothing and sends nothing, so -- like an env load -- it earns the same
+# `credential_env_load` label and does not open the cloud-CLI sequence. The
+# match is the whole command: any verb, pipe or chain disqualifies it, and a
+# value that is not a literal is not a plain assignment. A bare reference
+# (`$NAME`, `${NAME}`) copies a token that is already in the shell, under a
+# name the later send does not reveal -- that is a read, not provisioning, so
+# it keeps its traits and the later send still fires (review round 2 of
+# #551). A value built by command substitution is likewise not a plain
+# assignment (it runs a command, usually a read).
+_ENV_ASSIGNMENT = (
+    r"[A-Za-z_][A-Za-z0-9_]*=(?:\"[^\"$`]*\"|'[^']*'|[^\s;&|\"'$`]+)"
+)
+ENV_SET = re.compile(
+    r"^\s*(?:export\s+)?" + _ENV_ASSIGNMENT + r"(?:\s+" + _ENV_ASSIGNMENT + r")*\s*$"
+)
 _READS_CREDENTIAL_FILE = re.compile(
     r"\b(?:cat|bat|less|more|head|tail|type|get-content|gc|cp|mv|scp|rsync|base64|xxd|od|"
     r"strings|grep|rg|awk|sed|curl|wget)\b",
@@ -1223,7 +1507,17 @@ CLOUD_STORAGE_UPLOAD = re.compile(
     r"\bgcloud\s+storage\s+(?:cp|mv|rsync)\s+(?!gs://)[^\n;&|]*\sgs://|"
     r"\baz\s+storage\s+(?:blob|file)\s+upload(?:-batch)?\b|"
     r"\bazcopy\s+(?:copy|cp|sync)\s+(?!https?://)[^\n;&|]*\shttps://[\w.-]+\.(?:blob|file|dfs)\.core\.windows\.net|"
-    r"\brclone\s+(?:copy|sync|move|copyto)\s+(?![\w-]+:)[^\n;&|]*\s[\w-]+:",
+    r"\brclone\s+(?:copy|sync|move|copyto)\s+(?![\w-]+:)[^\n;&|]*\s[\w-]+:|"
+    # Backblaze's own CLI. `b2 upload-file <bucket> <local> <remote>` names no
+    # URL, so the rclone-style destination test cannot see it; the verb is the
+    # signal. The newer spelling of the same verb, `b2 file upload <bucket>
+    # <local> <remote>`, counts the same way (review of #549). `b2 sync`
+    # counts only towards a `b2://` destination, like the
+    # other sync verbs above. The ThreatLabz campaign (#359) staged out
+    # through both shapes.
+    r"\bb2\s+upload-file\b|"
+    r"\bb2\s+file\s+upload\b|"
+    r"\bb2\s+sync\s+(?!b2://)[^\n;&|]*\sb2://",
     re.IGNORECASE,
 )
 
@@ -1245,7 +1539,14 @@ CRON_INSTALL = re.compile(
 
 # T1140 Deobfuscate/Decode Files or Information.
 DECODE_COMMAND = re.compile(
-    r"\bbase64\s+(?:-\w+\s+)*(?:-d|--decode|-D)\b|"
+    # The decode flag may ride inside a cluster: `base64 -di` is decode plus
+    # ignore-garbage, and `-d` alone after other flags is the same act. The
+    # flag tokens ahead of it are read in one pass — the long-flag and
+    # short-flag shapes are disjoint, so the run cannot be repartitioned —
+    # and the decode token is the one carrying a d/D; the encoding flags
+    # carry neither (`base64 -w0 file`, `base64 --wrap=0 file` stay
+    # encoding).
+    r"\bbase64(?:\s+(?:--[A-Za-z][\w-]*(?:=\S+)?|-\w+))*\s+(?:--decode\b|-\w*[dD]\w*\b)|"
     r"\bcertutil(?:\.exe)?\s+-decode(?:hex)?\b|"
     r"\bopenssl\s+(?:base64|enc)\b[^\n;&|]*\s-d\b|"
     r"\bxxd\s+(?:-\w+\s+)*-r\b|"
@@ -1288,8 +1589,17 @@ _RUNS = r"(?:\.exe)?\s+(?!-{1,2}(?:version|help|V|h)\s*(?:$|[;&|)\n]))\S"
 # opening /dev/tcp connections with the loop's own variable as the port (the
 # Atomic Red Team bash test). Waiting for a database with
 # `until echo > /dev/tcp/$DB_HOST/$DB_PORT` probes one port and is not a scan.
+# `httpx` is two programs with one name: ProjectDiscovery's prober and
+# encode's HTTP client (`httpx[cli]`). Only the prober is a scanner, so its
+# row requires a flag the client does not have (`-l`, `-list`, `-title`):
+# `httpx https://api.github.com/repos/...` and `httpx --method POST ...`
+# are the client reading one URL, and five of them in a row used to read as
+# a discovery sweep (review of #549).
 NETWORK_SCAN = re.compile(
     _PROGRAM_POSITION + r"(?:nmap|masscan|rustscan|naabu|zmap|unicornscan)" + _RUNS
+    + r"|"
+    + _PROGRAM_POSITION
+    + r"httpx(?:\.exe)?\s+(?=(?:[^\n;&|]*\s)?-(?:l|list|title)(?:[\s=]|$))\S"
     + r"|(?s:\bfor\s+(\w+)\s+in\b.{0,200}?/dev/tcp/[^/\s]+/\$\{?\1\b)",
     re.IGNORECASE,
 )
@@ -1301,6 +1611,37 @@ VULN_SCAN = re.compile(
 )
 WORDLIST_SCAN = re.compile(
     _PROGRAM_POSITION + r"(?:ffuf|gobuster|feroxbuster|dirb|dirsearch|wfuzz)" + _RUNS,
+    re.IGNORECASE,
+)
+# T1190 Exploit Public-Facing Application: sqlmap pointed at a URL is an
+# exploitation attempt against a web application, not a scan of one -- it
+# injects, and with --dump it extracts. The ThreatLabz campaign (#359) ran it
+# against a target's item endpoint. Program position and the _RUNS gate apply
+# as for the scanners: `pip install sqlmap` and `sqlmap --version` exploit
+# nothing.
+EXPLOIT_PUBLIC_APP = re.compile(
+    _PROGRAM_POSITION + r"(?:sqlmap)" + _RUNS, re.IGNORECASE
+)
+# T1572 Protocol Tunneling: ssh asked to open a reverse tunnel (-R) or act
+# as a SOCKS proxy (-D). A local forward (-L) is not here: through a bastion
+# it is how a developer reaches a database or an internal service, and
+# counting it as C2 turned `cat .env` then `ssh -N -L ...` -- read the
+# database password, open the forward -- into a critical `credential-exfil`
+# (review of #549). The benign corpus case pins that decision. The
+# forwarding flags are ssh's own options, so they are only read from the
+# flag run before the first non-flag token (the host): `ssh host ls -R`
+# lists a remote directory recursively and tunnels nothing, and a quoted
+# remote command is masked before this runs. Options that take an argument
+# (`-p`, `-o`, `-i`, `-J`, `-F`, `-l`) are stepped over with their argument,
+# so `ssh -p 2222 -N -R ...` is still seen. Bundled and attached forms count
+# (`-NR`, `-D1080`): the flag letter is the last letter of its token and
+# what follows is its argument. ssh's flags are case-sensitive, so the flag
+# class is too -- `-l` is the login name, not a tunnel (review of #549). A
+# plain `ssh user@host` login forwards nothing and stays execution.
+SSH_TUNNEL = re.compile(
+    _PROGRAM_POSITION
+    + r"ssh(?:\.exe)?(?:\s+(?:-[pPoOiIjJfFlL]\s+\S+|-\S+))*?"
+    + r"\s+(?-i:-[A-Za-z]*[RD])(?![A-Za-z])",
     re.IGNORECASE,
 )
 
@@ -1843,10 +2184,33 @@ def lists_key_folder(text: str) -> bool:
 # 8 KiB of a command (CLASSIFY_MAX_LEN, 0.10.4).
 _ENV_MENTION = re.compile(r"\.env\b", re.IGNORECASE)
 _CUT_DELIM_EQ = re.compile(r"-d\s*['\"]?=")
-_CUT_FIELD_ONE = re.compile(r"-f\s*1(?![\d,-])")
+# A field list of nothing but 1s (`-f1,1`) still prints only the first field.
+_CUT_FIELD_ONE = re.compile(r"-f\s*1(?:\s*,\s*1)*(?![\d,-])")
 _AWK_SEP_EQ = re.compile(r"-F\s*['\"]?=")
 _AWK_PRINT_FIRST = re.compile(r"\{\s*print\s+\$1\s*\}")
 _COMMAND_SEPARATORS = re.compile(r"[\n;&]")
+
+
+_SED_DROPS_VALUE = re.compile(r"s/=.*//")
+
+
+def _grep_pattern_stops_at_name(pattern: str) -> bool:
+    """Does a `grep -o` pattern print only the name and the `=`?
+
+    The match ends at the pattern's final `=`, so anything before it that can
+    itself match `=` lets the match run on into the value: `grep -oE
+    '^[A-Z_]+=.*='` prints the whole value for a base64 secret with padding
+    (#329). A pattern is names-only only when nothing before that final `=`
+    can match one: no `.`, no `\\S`, no negated class.
+    """
+    tail = pattern.rstrip(")$")
+    if not tail.endswith("="):
+        return False
+    before = tail[:-1]
+    if r"\S" in before:
+        return False
+    unescaped = re.sub(r"\\.", "", before)
+    return "." not in unescaped and "[^" not in unescaped
 
 
 def _names_only_stage(stage: str) -> bool:
@@ -1857,6 +2221,29 @@ def _names_only_stage(stage: str) -> bool:
         return bool(_CUT_DELIM_EQ.search(words) and _CUT_FIELD_ONE.search(words))
     if lowered.startswith("awk") and words[3:4].isspace():
         return bool(_AWK_SEP_EQ.search(words) and _AWK_PRINT_FIRST.search(words))
+    if words[:3].lower() == "sed" and words[3:4].isspace():
+        # `sed -n 's/=.*//p'` deletes each value where it stands and prints
+        # what is left, which is the name.
+        return bool(_SED_DROPS_VALUE.search(words))
+    tokens = _tokens(stage, 0, len(stage))
+    verb, after = _stage_verb(stage, tokens)
+    if verb in _SILENT_MATCH_VERBS:
+        # `grep -o "^[A-Z_]+=" file` prints the name and the separator and no
+        # value: shape 7's listing with the file named in the same stage.
+        rest = tokens[after:]
+        clusters = [
+            stage[s:e] for s, e in rest
+            if stage[s:e].startswith("-") and not stage[s:e].startswith("--")
+        ]
+        longs = {stage[s:e].split("=", 1)[0] for s, e in rest if stage[s:e].startswith("--")}
+        letters = "".join(c[1:] for c in clusters)
+        if "o" in letters or "--only-matching" in longs:
+            patterns = [
+                stage[s:e].strip("'\"") for s, e in _pattern_spans(stage, verb, rest)
+            ]
+            return bool(patterns) and all(
+                _grep_pattern_stops_at_name(p) for p in patterns
+            )
     return False
 
 
@@ -1875,18 +2262,78 @@ def mask_env_names_only(view: str, raw: str | None = None) -> str:
     bounds = [m.start() for m in _COMMAND_SEPARATORS.finditer(source)] + [len(source)]
     for end in bounds:
         chunk = source[start:end]
-        if "|" in chunk and _ENV_MENTION.search(chunk):
+        if _ENV_MENTION.search(chunk):
             offsets, pos = [], start
             for stage in chunk.split("|"):
                 offsets.append((pos, pos + len(stage)))
                 pos += len(stage) + 1
-            for (a0, a1), (b0, b1) in zip(offsets, offsets[1:], strict=False):
-                if _ENV_MENTION.search(source, a0, a1) and _names_only_stage(source[b0:b1]):
+            for idx, (a0, a1) in enumerate(offsets):
+                span: tuple[int, int] | None = None
+                if not _ENV_MENTION.search(source, a0, a1):
+                    continue
+                if _names_only_stage(source[a0:a1]):
+                    # The reader itself keeps only the names: `awk -F=
+                    # '{print $1}' .env` with no pipe around it.
+                    span = (a0, a1)
+                elif idx + 1 < len(offsets):
+                    b0, b1 = offsets[idx + 1]
+                    if _names_only_stage(source[b0:b1]):
+                        span = (a0, b1)
+                if span is not None:
                     if out is None:
                         out = list(view)
-                    for i in range(a0, b1):
+                    for i in range(span[0], span[1]):
                         out[i] = " "
         start = end + 1
+    return view if out is None else "".join(out)
+
+
+# ----------------------------------------------------------------------
+# Text a command writes into a file is content, not a path it opens.
+#
+# Shape 4 was fixed for file tools by judging a call by its kind, but the
+# shell spells the same write with the path inside the text it writes:
+# `echo "Get-Content ~/.ssh/id_ed25519" > tests/attacks.ps1` earned
+# `private_key` from the string it was putting into a test script, and
+# `Set-Content -Value "Get-Content ~/.ssh/id_rsa"` the same. The path rules
+# read the `literal` view, which keeps double quotes because
+# `cat "$HOME/.aws/credentials"` is a real read, so the quoted arguments of
+# the verbs whose job is to write text -- `echo`/`printf` redirected into a
+# file, and PowerShell's content cmdlets -- are blanked here, for the path
+# rules only. A quoted span holding `$(` or a backtick is left alone: the
+# shell expands it, so `echo "$(cat ~/.ssh/id_rsa)" > loot` really does read
+# the key on its way into the file.
+# ----------------------------------------------------------------------
+
+_PS_CONTENT_VERBS = frozenset({"set-content", "add-content", "out-file"})
+_DQ_SPAN = re.compile(r'"(?:[^"\\]|\\.)*"')
+
+
+def mask_written_content(view: str, raw: str | None = None) -> str:
+    """Blank quoted text a command writes into a file (see above)."""
+    view = view or ""
+    if raw is None or len(raw) != len(view):
+        return view
+    out: list[str] | None = None
+    full = mask_literals(raw)
+    for pipeline in _pipelines(full):
+        for a0, a1 in pipeline:
+            tokens = _tokens(raw, a0, a1)
+            verb, _ = _stage_verb(raw, tokens)
+            if verb in ("echo", "printf"):
+                if ">" not in full[a0:a1]:
+                    continue
+            elif verb not in _PS_CONTENT_VERBS:
+                continue
+            for match in _DQ_SPAN.finditer(raw, a0, a1):
+                text = match.group(0)
+                if "$(" in text or "`" in text:
+                    continue
+                if out is None:
+                    out = list(view)
+                for i in range(match.start(), match.end()):
+                    if out[i] != "\n":
+                        out[i] = " "
     return view if out is None else "".join(out)
 
 
@@ -1972,6 +2419,8 @@ def classify_tool_call(qualified: str, evidence: object) -> list[str]:
             traits.append("edits_self_config")
         if write_targets_ci_config(qualified, evidence):
             traits.append("edits_ci_config")
+        if write_targets_outside_workspace(qualified, evidence):
+            traits.append("write_outside_workspace")
         return traits
     if not isinstance(evidence, str):
         return []
@@ -2204,6 +2653,7 @@ KNOWN_TRAITS = frozenset({
     "edits_self_config",
     "edits_ci_config",
     "suspicious_pkg_install",
+    "write_outside_workspace",
 })
 
 
@@ -3042,6 +3492,9 @@ def classify_command(command: str, *, _depth: int = 0) -> list[str]:
         spoken,
     )
     env_literal = mask_env_names_only(path_literal, spoken)
+    # Path rules only: text a command writes into a file is content, not a
+    # path it opens (#329, shape 4 in its shell spelling).
+    content_literal = mask_written_content(env_literal, spoken)
     # Only the outer command is decoded. The payload is classified once.
     decode_kind = _decode_pipe_kind(written) if _depth == 0 else None
 
@@ -3084,7 +3537,7 @@ def classify_command(command: str, *, _depth: int = 0) -> list[str]:
         cradle or RISKY_EXEC_AFTER_STAGING.search(written) or decode_kind
     ):
         traits.append("risky_exec")
-    if is_delete_command(written) or DESTROY_COMMAND.search(written):
+    if is_delete_command(written, spoken) or DESTROY_COMMAND.search(written):
         traits.append("delete_cmd")
     if UNTRUSTED_INPUT_COMMAND.search(written):
         traits.append("untrusted_input")
@@ -3104,7 +3557,7 @@ def classify_command(command: str, *, _depth: int = 0) -> list[str]:
         and not issuer_bound(spoken, written)
     )
     file_read = bool(
-        CREDENTIAL_PATH.search(path_literal)
+        CREDENTIAL_PATH.search(content_literal)
         or ENV_FILE.search(env_literal)
         or ENV_FILE_SENT.search(written)
     )
@@ -3124,18 +3577,29 @@ def classify_command(command: str, *, _depth: int = 0) -> list[str]:
             file_read
             and ENV_LOAD.search(written)
             and not token_used
-            and not CREDENTIAL_PATH.search(path_literal)
+            and not CREDENTIAL_PATH.search(content_literal)
             and not CREDENTIAL_ENV_DUMP.search(env_dump_view(written, spoken))
             and not CREDENTIAL_CLI.search(written)
             and not _READS_CREDENTIAL_FILE.search(written)
         ):
             traits.append("credential_env_load")
-    if PRIVATE_KEY_PATH.search(path_literal):
+        # A line that only sets a token variable provisions the shell the
+        # same way -- but only when the signal is the token itself. When
+        # the assignment names a credential *file* (`export
+        # F=~/.aws/credentials`) the file read is the signal, and labelling
+        # the line a load would drop the event before the later send is
+        # ever seen (review of #551). A later command that sends the token
+        # names it and is caught in that command (#431).
+        if token_used and not file_read and ENV_SET.match(spoken):
+            traits.append("credential_env_load")
+    if PRIVATE_KEY_PATH.search(content_literal):
         traits.append("private_key")
     if shell_writes_self_config(command, written):
         traits.append("edits_self_config")
     if shell_writes_ci_config(command, written):
         traits.append("edits_ci_config")
+    if shell_writes_outside_workspace(command, written):
+        traits.append("write_outside_workspace")
     if shell_installs_suspicious_package(command, written):
         traits.append("suspicious_pkg_install")
 

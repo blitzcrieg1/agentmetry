@@ -135,12 +135,12 @@ CI is `.github/workflows/ci.yml`. The test matrix is `ubuntu-latest`, `windows-l
 
 ## What you get
 
-- **Detections.** Twenty-one published rules and one experimental rule (`autonomous-unapproved-write`). Sequence rules match ordered steps inside a session. A single observed command can flag literal Hugging Face token exposure. The experimental rule requires a signal available outside IDE capture and stays out of the Sigma pack. See [Detection rules](docs/detection-rules.md).
+- **Detections.** Twenty-one published rules and two experimental rules (`autonomous-unapproved-write` and `credential-read-bound-egress`). Sequence rules match ordered steps inside a session. A single observed command can flag literal Hugging Face token exposure. The experimental rules require signals unavailable in current IDE capture and stay out of the Sigma pack. Digest-bound correlation fires on nothing in today's trails until a producer stamps a file digest. See [Detection rules](docs/detection-rules.md).
 - **Experimental child-process egress visibility.** With `AGENTMETRY_GUARD=1` and [agentmetry-guard](https://github.com/blitzcrieg1/agentmetry-guard) installed, `agentmetry mcp-proxy` wraps a stdio MCP server. The sidecar reports destinations for HTTP and HTTPS traffic that uses its loopback proxy. `credential-read-then-egress` requires the sidecar to report an established connection after credential access in the same session. See the sidecar's security model for platform coverage and limits.
 - **A check before anything runs.** `agentmetry scan` reads the MCP configs, skills and rules files an agent will load and reports typosquatted package names and text that steers the model: overriding instructions, hiding things from the user, reaching for credential files, exfiltration, shadowing other tools. The MCP proxy runs the same text check on every `tools/list` it relays and records the counts per category on the trail, never the text.
 - **MITRE ATT&CK tags** on tool calls the mapper recognises (`agentmetry/core/audit/mitre.py`). A call it does not recognise carries no tag.
 - **MITRE ATLAS labels** on the subset where ATLAS says something ATT&CK cannot (`agentmetry/core/audit/atlas.py`, content release 2026.07). Five built-in technique and sub-technique IDs are emitted: indirect prompt injection (`AML.T0051.001`), agent-tool credential harvesting (`AML.T0098`), exfiltration via tool invocation (`AML.T0086`), destruction via tool invocation (`AML.T0101`), and MCP supply-chain rug pull (`AML.T0109`). `AML.T0050` and `AML.T0053` are deliberately not emitted.
-- **Canonical events, schema 1.2.0.** SHA-256 argument hashes by default. The secret value is not stored. Schema: [docs/agentmetry-event-schema.md](docs/agentmetry-event-schema.md).
+- **Canonical events, schema 1.4.0.** SHA-256 argument hashes by default. The secret value is not stored. Schema: [docs/agentmetry-event-schema.md](docs/agentmetry-event-schema.md).
 - **SIEM and webhook export.** File (default, hash-chained JSONL), generic webhook, Elastic ECS, Splunk HEC, Google SecOps UDM, Microsoft Sentinel (not yet run against a live workspace), and CloudEvents v1.0 as a webhook format. Loki is Grafana Alloy tailing the local file, not a native sink. The same list is in the table below.
 - **Claude Code OpenTelemetry ingest.** `agentmetry otel` is a loopback OTLP/HTTP JSON receiver. It shipped in 0.9.0. It does not export Agentmetry's own events as OTLP. That direction is not built.
 - **Which account an agent reported.** Events can carry an optional `account` block. The dashboard's Identity page groups them by email domain, marks each domain personal or corporate and lists its detections, so a personal account on a work laptop is visible when the agent reports one. Corporate means the domain is not a known public email provider; somebody's own domain reads the same way, so it does not prove company ownership. Full email addresses are omitted by default; reported account IDs may also be retained. Coverage differs by agent: Cursor reports the account in its hook, Claude Code and Antigravity are read from local files that name the account last signed in on the machine, and Codex gives account IDs, with its domain only when `AGENTMETRY_CODEX_AUTH_DOMAIN=1`, because that file holds live credentials. It is what the client reports, not proof of who was at the keyboard. [Details](docs/agentmetry-event-schema.md#reported-agent-account-additive).
@@ -152,17 +152,17 @@ CI is `.github/workflows/ci.yml`. The test matrix is `ubuntu-latest`, `windows-l
 These are the numbers from commands, not from a slide.
 
 ```
-  cases            126 (63 attack, 63 benign)
-  rules covered    22
-  expected firings 66
-  detected         66
+  cases            157 (78 attack, 79 benign)
+  rules covered    23
+  expected firings 81
+  detected         81
   missed           0
   false positives  0
 ```
 
-Run `agentmetry benchmark` to check these expectations. The corpus covers all 21 published rules and one experimental rule. The Sigma pack ships 31 rules.
+Run `agentmetry benchmark` to check these expectations. The corpus covers all 21 published rules and two experimental rules. The Sigma pack ships 31 rules.
 
-3239 tests collected (`pytest --collect-only -q` from `apps/orchestrator`). CI fails the coverage job under 78%.
+3601 tests collected (`pytest --collect-only -q` from `apps/orchestrator`). CI fails the coverage job under 78%.
 
 The corpus and the expectations live in [`apps/orchestrator/agentmetry/core/audit/detection/corpus/`](apps/orchestrator/agentmetry/core/audit/detection/corpus/).
 

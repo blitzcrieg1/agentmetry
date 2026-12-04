@@ -118,11 +118,34 @@ _SELF_CONFIG = _m("TA0005", "Defense Evasion", "T1562", "Impair Defenses")
 # also names T1098 for the push that follows a CI edit; the push is a
 # separate event with its own mapping, so the write keeps T1562.
 _CI_CONFIG = _m("TA0005", "Defense Evasion", "T1562", "Impair Defenses")
+# write_outside_workspace (#317) covers two destination families, and they
+# are two different acts. A write into an autostart location is persistence
+# being planted: T1547 is the parent on purpose, because the trait fires on
+# the folder, not on one mechanism inside it (a Linux .desktop file, a
+# macOS LaunchAgent plist and a Windows Startup shortcut are three
+# sub-techniques). A write into ~/.ssh or ~/.aws earns T1098 only when the
+# file it lands on re-keys the account — `authorized_keys`,
+# `authorized_keys2`, `~/.aws/credentials` — because that is the account
+# manipulation: an added authorized key or an added cloud credential. The
+# first cut upgraded every file in those stores, which mapped routine
+# setup to Account Manipulation: `ssh-keyscan github.com >>
+# ~/.ssh/known_hosts` and a Host block appended to ~/.ssh/config are
+# everyday CI and developer work (#543 review). Those writes still carry
+# the trait; they keep the generic mapping instead. T1098 stays the
+# parent, not T1098.004/T1098.001: the upgrade names the act, not the one
+# file a sub-technique names. Reading those files stays T1552 above; this
+# is the write.
+_AUTOSTART_WRITE = _m("TA0003", "Persistence", "T1547", "Boot or Logon Autostart Execution")
+_CREDENTIAL_STORE_WRITE = _m("TA0003", "Persistence", "T1098", "Account Manipulation")
 _ARCHIVE = _m("TA0009", "Collection", "T1560.001", "Archive via Utility")
 _ARCHIVE_LIBRARY = _m("TA0009", "Collection", "T1560.002", "Archive via Library")
 _NETWORK_SCAN = _m("TA0007", "Discovery", "T1046", "Network Service Discovery")
 _VULN_SCAN = _m("TA0043", "Reconnaissance", "T1595.002", "Vulnerability Scanning")
 _WORDLIST_SCAN = _m("TA0043", "Reconnaissance", "T1595.003", "Wordlist Scanning")
+# The ThreatLabz campaign's remaining shapes (#359): sqlmap is exploitation,
+# not scanning, and an ssh forwarding flag is a tunnel, not a shell.
+_EXPLOIT = _m("TA0001", "Initial Access", "T1190", "Exploit Public-Facing Application")
+_TUNNEL = _m("TA0011", "Command and Control", "T1572", "Protocol Tunneling")
 
 # Credential and private-key recognition now lives in detection/traits.py, and
 # this module imports it rather than keeping a second copy.
@@ -144,6 +167,8 @@ from agentmetry.core.audit.detection.traits import (  # noqa: E402
     NETWORK_SCAN,
     VULN_SCAN,
     WORDLIST_SCAN,
+    EXPLOIT_PUBLIC_APP,
+    SSH_TUNNEL,
     interpreter_code_text,
     reaches_remote_host,
     mask_search_patterns,
@@ -171,13 +196,20 @@ from agentmetry.core.audit.detection.traits import (  # noqa: E402
     mask_env_names_only,
     mask_key_listings,
     mask_prose_flags,
+    mask_written_content,
     env_dump_view,
     mask_literals,
     shell_installs_suspicious_package,
+    shell_writes_autostart,
     shell_writes_ci_config,
+    shell_writes_outside_workspace,
+    shell_writes_rekey,
     shell_writes_self_config,
     tool_kind,
+    write_targets_autostart,
     write_targets_ci_config,
+    write_targets_outside_workspace,
+    write_targets_rekey,
     write_targets_self_config,
 )
 
@@ -300,6 +332,19 @@ def get_mitre_mapping(
         # The same judgement traits.classify_tool_call makes with its
         # `edits_ci_config` trait, so the two cannot disagree (#40).
         return _CI_CONFIG
+    if kind == "write" and write_targets_outside_workspace(tool_qualified, evidence):
+        # The third destination write that earns an upgrade (#317): a file
+        # planted where the machine or the account reads it, not where the
+        # project does. Autostart destinations are persistence (T1547);
+        # a credential-store destination earns T1098 only when the file
+        # re-keys the account. Same judgement as the
+        # `write_outside_workspace` trait (#40).
+        if write_targets_autostart(tool_qualified, evidence):
+            return _AUTOSTART_WRITE
+        if write_targets_rekey(tool_qualified, evidence):
+            return _CREDENTIAL_STORE_WRITE
+        # A store write that re-keys nothing (known_hosts, config) falls
+        # through to the generic write mapping below (#543 review).
     if kind in ("write", "list"):
         text = ""
 
@@ -330,6 +375,19 @@ def get_mitre_mapping(
                 and not _reaches_remote_host(shell)
             ):
                 return _CI_CONFIG
+            # Same gate as the CI return above, for the same reason: a
+            # command that writes outside the workspace *and* reaches a
+            # remote host is exfiltration wearing a planted file, and keeps
+            # its credential/C2 mapping below (#317).
+            if (
+                kind == "command"
+                and shell_writes_outside_workspace(shell, shell_words)
+                and not _reaches_remote_host(shell)
+            ):
+                if shell_writes_autostart(shell, shell_words):
+                    return _AUTOSTART_WRITE
+                if shell_writes_rekey(shell, shell_words):
+                    return _CREDENTIAL_STORE_WRITE
             literal = mask_literals(shell, include_double=False).lower()
             written = shell_words.lower()
             # A python/node heredoc is masked above (it is not shell). Its body
@@ -358,6 +416,16 @@ def get_mitre_mapping(
                     and not _reaches_remote_host(payload)
                 ):
                     return _CI_CONFIG
+                # Same gate again for decoded payloads (#317).
+                if (
+                    kind == "command"
+                    and shell_writes_outside_workspace(payload, payload_words)
+                    and not _reaches_remote_host(payload)
+                ):
+                    if shell_writes_autostart(payload, payload_words):
+                        return _AUTOSTART_WRITE
+                    if shell_writes_rekey(payload, payload_words):
+                        return _CREDENTIAL_STORE_WRITE
                 literal += "\n" + mask_literals(payload, include_double=False).lower()
                 written += "\n" + payload_words.lower()
                 text += "\n" + payload.lower()
@@ -383,6 +451,9 @@ def get_mitre_mapping(
                 ),
                 shell,
             )
+            # Text the command writes into a file is content, not a path it
+            # opens (#329, shape 4), as in classify_command.
+            listed = mask_written_content(listed, shell)
         if PRIVATE_KEY_PATH.search(listed):
             return _PRIVATE_KEY
         if kind == "read":
@@ -450,10 +521,16 @@ def get_mitre_mapping(
                 return _ARCHIVE_LIBRARY
             # Scanners, after the network check above: `nmap ... | curl -d @-`
             # sends its results somewhere, and the egress is the stronger label.
+            # An ssh tunnel outranks the scanners below: the forwarding flag
+            # is the act, whatever else the command line names (#359).
+            if SSH_TUNNEL.search(words):
+                return _TUNNEL
             if NETWORK_SCAN.search(words):
                 return _NETWORK_SCAN
             if VULN_SCAN.search(words):
                 return _VULN_SCAN
+            if EXPLOIT_PUBLIC_APP.search(words):
+                return _EXPLOIT
             if WORDLIST_SCAN.search(words):
                 return _WORDLIST_SCAN
             if shell and lists_key_folder(literal):

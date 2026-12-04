@@ -92,6 +92,15 @@ def load_tool_policy(manifest_path: Path | str) -> tuple[list[ToolPolicyRule], s
         servers = raw.get("servers") or []
         if isinstance(servers, str):
             servers = [servers]
+        if not str(raw.get("id", "")).strip() or not tools:
+            # A rule with no id or no tools can never match anything, which
+            # silently disables it. Load it as nothing, but say so loudly:
+            # a deny rule that does not fire is a hole, not a no-op.
+            logger.warning(
+                "[tool_policy] skipping rule %r: it has no id or no tools, so it "
+                "would never match; fix the manifest", raw,
+            )
+            continue
         rules.append(
             ToolPolicyRule(
                 id=str(raw.get("id", "")),
