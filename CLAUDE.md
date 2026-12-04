@@ -39,8 +39,12 @@ apps/orchestrator/agentmetry/core/audit/detection/rules.py
 apps/orchestrator/agentmetry/core/audit/detection/traits.py
 apps/orchestrator/agentmetry/core/audit/detection/engine.py
 apps/orchestrator/agentmetry/core/audit/mitre.py
+apps/orchestrator/agentmetry/core/audit/entity_index.py
 apps/orchestrator/agentmetry/policies/detection/manifest.yaml
 ```
+
+`entity_index.py` joined the list with #561: the entity rule reads its digest
+and role helpers, so `dogfood` hashes it with the rules.
 
 The clock **restarted on 2026-08-30**, after 0.7.0, and the freeze runs again from
 there. The previous run reached 3 of 4 green weeks and was ended deliberately:
@@ -84,6 +88,12 @@ through #542 and #543, through each of #550, #551 and #549 alone, through
 #551 on top of #550, through #549 on top of both, through #560 on top of
 all three, and through #565 on top of all four.
 
+On 2026-12-04 #561 moved it to `26199335`. It adds the experimental
+`credential-read-bound-egress` rule and makes `core/audit/entity_index.py` a
+sixth hashed source. A private replay of 94,470 trail events changed no
+finding (67 stored and 64 reclassified, before and after): the rule needs
+file digests on events, and no hook or producer stamps them yet.
+
 The recorder on the dogfood machine also sent no agent events from 2026-11-27
 to 2026-11-30: Codex last reached the trail at 2026-11-26 18:59 UTC, most
 likely because rewriting its hooks put them behind Codex's `/hooks` trust
@@ -92,7 +102,7 @@ week, not just the total.
 
 That flip is worth knowing about. **A week scored red on untriaged detections
 can be rescued at any time**, because `assess` reads the disposition store
-on every run (`core/audit/dogfood.py:288`) rather than freezing a verdict when
+on every run (`core/audit/dogfood.py:290`) rather than freezing a verdict when
 the week ends. Too few active days is the only failure that is genuinely
 permanent. Two documents in this repo asserted the opposite for a day, both
 written from the RED verdict rather than the code.
@@ -122,7 +132,7 @@ fingerprint has not moved before opening any PR that touches
 
 ```bash
 apps/orchestrator/.venv/Scripts/python.exe -c "from agentmetry.core.audit.dogfood import ruleset_fingerprint; print(ruleset_fingerprint()[:16])"
-# expect fe68e017ce378625 on master after #565 (2026-12-03, unreleased)
+# expect 26199335c603c96f on master after #561 (2026-12-04, unreleased)
 # 0.22.0 shipped 12f089ec97f280a5
 ```
 
