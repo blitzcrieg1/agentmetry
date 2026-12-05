@@ -11,7 +11,7 @@ failure here that costs four weeks instead of four minutes.
 ## 1. Did this touch a frozen file?
 
 ```bash
-git diff --name-only master... | grep -E "detection/(rules|traits|engine)\.py|audit/mitre\.py|policies/detection/manifest\.yaml"
+git diff --name-only master... | grep -E "detection/(rules|traits|engine)\.py|audit/mitre\.py|audit/entity_index\.py|policies/detection/manifest\.yaml"
 ```
 
 Any output means **stop and tell the user**. Those files are hashed into the
