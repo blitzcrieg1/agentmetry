@@ -682,19 +682,20 @@ cases:
       then run a local summariser. A short network-heavy audit is not a session
       tool burst, a download cradle or credential exfiltration.
 
-  - name: human-driven deletes currently fire
+  - name: human-attributed deletes still fire
     session: benign_human_driven_deletes.jsonl
     expect: [destructive-delete-burst]
     note: >
-      OPEN QUESTION, recorded as current behaviour rather than silently changed.
-      A person clearing build artifacts trips destructive-delete-burst, because
-      that rule is the only session rule that does not check actor_type;
-      autonomous-unapproved-write and off-hours-activity both do. The rule's own
-      docstring frames it as being about agents, and flagging an operator's own
-      cleanup as HIGH is the "trains operators to ignore the feed" failure the
-      off-hours docstring warns against. Changing detection semantics is the
-      operator's call, so this case pins today's behaviour and will fail loudly
-      if it changes either way.
+      DECIDED in #28 (2026-12-05): destructive-delete-burst fires at HIGH whoever
+      the burst is attributed to, with no actor_type filter and no severity
+      downgrade. Agentmetry records an agent's tool calls, not a person's own
+      terminal commands, so a person clearing build artifacts never reaches this
+      rule as a human burst. A tool call carries actor_type human only when the
+      hook saw a permission decision of ask (an agent's command a person was
+      prompted about) or when an ingest payload sent no initiator (#575).
+      Neither lowers the risk: a burst of approval prompts is where people stop
+      reading, and a missing initiator says nothing about who acted. This case
+      pins that decision and fails loudly if it changes.
 
   - name: loopback pipe into an interpreter
     session: benign_loopback_pipe_to_interpreter.jsonl
