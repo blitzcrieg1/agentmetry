@@ -68,7 +68,7 @@ Check the live spool file, not the expired one, before reporting a spool problem
   clock this skill exists to measure. See `CLAUDE.md`.
 - **A red week from untriaged detections CAN be rescued, at any time.** Every
   verdict is recomputed on every run: `build_report` reads the disposition store
-  live (`core/audit/dogfood.py:289`), so nothing is frozen when a week ends.
+  live (`core/audit/dogfood.py:290`), so nothing is frozen when a week ends.
   Week 1 of the 2026-08-30 clock scored RED for four days and flipped to GREEN
   the moment its six detections were dispositioned on 2026-09-09.
 
