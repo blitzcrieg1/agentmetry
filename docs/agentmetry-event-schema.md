@@ -138,7 +138,7 @@ labels and their wording can change. There is no single combined field.
 alert on `action.type:detection AND action.outcome:critical` without knowing
 Agentmetry's rule vocabulary.
 
-`initiator.actor_type` is set at `run_skill` from the call site (`manual`, `cron`, `vault_watch`, `ingress`, …) — never from client headers. `approval_response` events keep the run's `initiator` but set `actor.type=user` (the operator who clicked approve/reject).
+`initiator.actor_type` is a capture-surface assertion, not verified identity. The accepted values are `human`, `agent`, `autonomous`, `system` and `unknown`: interactive prompt/session-start hooks report `human`; tool-execution hooks report `agent`; scheduled, ingress and subagent activity can report `autonomous`; `system` is reserved for surfaces that explicitly identify a system actor. On external ingest, an omitted initiator or an initiator without `actor_type` is recorded as `unknown`—the trigger and operator metadata may still be retained, but they do not prove the actor kind. An unrecognized supplied value is conservatively coerced to `agent`. `approval_response` events keep the run's `initiator` but set `actor.type=user` (the operator who clicked approve/reject).
 
 **Note on DLP**: When an execution is blocked by the local Regex/YARA scanner, `action.outcome` is set to `denied` and `action.reason` is set to `dlp:<rule_id>`. The specific match data is logged in the `dlp` block.
 

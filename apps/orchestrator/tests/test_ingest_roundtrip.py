@@ -144,6 +144,52 @@ def test_unknown_actor_type_falls_back_to_agent():
     )
     assert kept["initiator"]["actor_type"] == "agent"
 
+def test_missing_initiator_is_unknown_not_human():
+    from agentmetry.core.audit.external import build_external_canonical
+
+    payload = {"source_app": "cursor", "event_type": "tool_called"}
+    event = build_external_canonical(_survives(payload))
+    assert event["initiator"]["actor_type"] == "unknown"
+    # The derived actor remains non-human; unknown is not an approval reset.
+    assert event["actor"]["type"] == "agent"
+
+
+def test_initiator_without_actor_type_is_unknown_and_keeps_trigger():
+    from agentmetry.core.audit.external import build_external_canonical
+
+    payload = {
+        "source_app": "cursor",
+        "event_type": "tool_called",
+        "initiator": {"trigger": "cron"},
+    }
+    kept = _survives(payload)
+    assert kept["initiator"]["actor_type"] == "unknown"
+    event = build_external_canonical(kept)
+    assert event["initiator"]["actor_type"] == "unknown"
+    assert event["initiator"]["trigger"] == "cron"
+
+
+@pytest.mark.parametrize("actor_type", ["human", "agent", "autonomous", "system"])
+def test_explicit_actor_type_is_preserved(actor_type):
+    from agentmetry.core.audit.external import build_external_canonical
+
+    payload = {
+        "source_app": "cursor",
+        "event_type": "tool_called",
+        "initiator": {"actor_type": actor_type},
+    }
+    event = build_external_canonical(_survives(payload))
+    assert event["initiator"]["actor_type"] == actor_type
+
+
+def test_hook_generated_initiator_remains_known(keyed_hook):
+    from agentmetry.core.audit.external import build_external_canonical
+
+    payload = _hook_payload(keyed_hook, "git status")
+    assert payload["initiator"]["actor_type"] == "agent"
+    event = build_external_canonical(_survives(payload))
+    assert event["initiator"]["actor_type"] == "agent"
+
 
 def test_client_cannot_assert_identity():
     """The lockdown that must not regress while opening `initiator`.
