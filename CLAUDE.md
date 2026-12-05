@@ -170,7 +170,10 @@ The pass shipped in 0.13.0 as `01e0a0c3339f6d80`. Historical results for
 #345, #346 and #347 landed in #502 on 2026-11-26 and shipped in 0.16.0
 (`0fe872d176eddd56`). An earlier version of this file said they moved the
 fingerprint to `ecccbe61f732071d`; no release ever carried that value.
-**Still parked: [#55](https://github.com/blitzcrieg1/agentmetry/issues/55).**
+[#55](https://github.com/blitzcrieg1/agentmetry/issues/55) was in the pass:
+its four techniques (T1560, T1567.002, T1053.005, T1140) entered `mitre.py` on
+the pass branch and shipped in 0.13.0, and #549 and #560 added more cases. This
+file called it "still parked" until 2026-12-05, when the issue was closed.
 
 Files in `detection/` that are **not** frozen and are safe to edit:
 `disposition.py`, `live.py`, `live_store.py`, `benchmark.py`, `yaml_rules.py`,
