@@ -17,8 +17,6 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from agentmetry.core.audit.target_scope import acts_on_recording_host
-
 
 def _m(tactic_id: str, tactic: str, technique_id: str, technique: str) -> dict[str, str]:
     return {
@@ -310,17 +308,13 @@ def _evidence_text(evidence: Any) -> str:
 
 
 def get_mitre_mapping(
-    tool_qualified: str, evidence: Any = None, *, target_scope: str | None = None
+    tool_qualified: str, evidence: Any = None
 ) -> dict[str, str] | None:
     """Return the MITRE tactic/technique for a tool call.
 
     `evidence` (command string or args) is optional; when present it can upgrade
     the mapping to a higher-signal technique (credential access, exfil).
-    Remote-scoped tools (`target_scope == "remote"`) act off-host and return
-    None so they are not labelled as local-host techniques (#436).
     """
-    if target_scope is not None and not acts_on_recording_host({"target_scope": target_scope}):
-        return None
     text = _evidence_text(evidence)
 
     # The tool decides which upgrades its evidence can earn, exactly as in

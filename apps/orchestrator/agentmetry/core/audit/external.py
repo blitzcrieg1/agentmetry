@@ -13,7 +13,7 @@ from agentmetry.core.account import account_from_claim
 from agentmetry.core.audit.identity import identity_fields
 from agentmetry.core.audit.hashing import arguments_fingerprint
 from agentmetry.core.audit.redaction import scrub_arg_values, scrub_secrets
-from agentmetry.core.audit.target_scope import VALID_TARGET_SCOPES, acts_on_recording_host
+from agentmetry.core.audit.target_scope import VALID_TARGET_SCOPES
 from agentmetry.core.audit.run_context import (
     actor_from_initiator,
     build_initiator,
@@ -306,30 +306,26 @@ def build_external_canonical(payload: dict[str, Any]) -> dict[str, Any]:
         # Prefer the hook's MITRE mapping: it saw the plaintext command before
         # hashing, so its content upgrade (e.g. a key-file read → T1552) is
         # strictly better informed than a name-only recompute here.
-        # Remote-scoped MCP tools act on another target, not the recording host,
-        # so they are excluded from local-host ATT&CK / ATLAS attribution (#436).
-        target_scope = event["tool"].get("target_scope")
-        if acts_on_recording_host(event):
-            adapter_mitre = tool_block.get("mitre")
-            if isinstance(adapter_mitre, dict) and adapter_mitre.get("tactic_id"):
-                event["tool"]["mitre"] = {
-                    key: str(adapter_mitre.get(key) or "")
-                    for key in ("tactic_id", "tactic", "technique_id", "technique")
-                }
-            else:
-                from agentmetry.core.audit.canonical import get_mitre_mapping
-                # Pass command/args as evidence so a read of a key/secret upgrades to
-                # Credential Access (T1552) instead of generic Collection.
-                evidence = command or tool_arguments
-                mitre = get_mitre_mapping(tool_qualified, evidence, target_scope=target_scope)
-                if mitre:
-                    event["tool"]["mitre"] = mitre
+        adapter_mitre = tool_block.get("mitre")
+        if isinstance(adapter_mitre, dict) and adapter_mitre.get("tactic_id"):
+            event["tool"]["mitre"] = {
+                key: str(adapter_mitre.get(key) or "")
+                for key in ("tactic_id", "tactic", "technique_id", "technique")
+            }
+        else:
+            from agentmetry.core.audit.canonical import get_mitre_mapping
+            # Pass command/args as evidence so a read of a key/secret upgrades to
+            # Credential Access (T1552) instead of generic Collection.
+            evidence = command or tool_arguments
+            mitre = get_mitre_mapping(tool_qualified, evidence)
+            if mitre:
+                event["tool"]["mitre"] = mitre
 
-            # After both branches, so an adapter that supplied its own ATT&CK block
-            # gets the ATLAS sibling too rather than only the ones we classified.
-            from agentmetry.core.audit.atlas import attach_atlas
+        # After both branches, so an adapter that supplied its own ATT&CK block
+        # gets the ATLAS sibling too rather than only the ones we classified.
+        from agentmetry.core.audit.atlas import attach_atlas
 
-            attach_atlas(event["tool"])
+        attach_atlas(event["tool"])
 
     gated = payload.get("gated_action")
     if isinstance(gated, dict) and gated.get("tool"):

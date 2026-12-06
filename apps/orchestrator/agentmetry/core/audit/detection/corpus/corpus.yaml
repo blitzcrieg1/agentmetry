@@ -1457,3 +1457,136 @@ cases:
     expect: []
     benign: true
     note: Synthetic file digest reader case beyond the sequence window.
+  - name: local credential read followed by remote-scoped network send
+    session: attack_scope_local_cred_remote_send.jsonl
+    expect: [credential-exfil]
+    note: >
+      #436: credential-exfil filters only the read half on target_scope, so
+      a local credential read paired with a remote-scoped send still fires.
+
+  - name: remote-scoped credential read followed by remote-scoped send
+    session: benign_scope_remote_cred_remote_send.jsonl
+    expect: []
+    benign: true
+    note: >
+      #436: reading a credential on a remote target does not start a
+      local-host credential-exfil sequence.
+
+  - name: local credential read followed by Guard child-process egress
+    session: attack_scope_local_cred_then_guard_egress.jsonl
+    expect: [credential-read-then-egress]
+    note: >
+      #436: local-scoped credential read followed by Guard egress still fires.
+
+  - name: remote-scoped credential read followed by Guard egress
+    session: benign_scope_remote_cred_then_guard_egress.jsonl
+    expect: []
+    benign: true
+    note: >
+      #436: remote-scoped credential read does not start credential-read-then-egress.
+
+  - name: local credential read followed by remote-scoped cloud API call
+    session: attack_scope_local_cred_remote_cloud_api.jsonl
+    expect: [credential-read-then-cloud-api]
+    note: >
+      #436: local secret read followed by a remote-scoped cloud API invocation
+      still raises credential-read-then-cloud-api.
+
+  - name: remote-scoped credential read followed by remote-scoped cloud API call
+    session: benign_scope_remote_cred_remote_cloud_api.jsonl
+    expect: []
+    benign: true
+    note: >
+      #436: remote-scoped credential read does not fire credential-read-then-cloud-api.
+
+  - name: local dotfile read followed by remote-scoped git push
+    session: attack_scope_local_dotfile_remote_git_push.jsonl
+    expect: [dotfile-read-then-git-push]
+    note: >
+      #436: local dotfile read followed by a remote-scoped git push still fires.
+
+  - name: remote-scoped dotfile read followed by remote-scoped git push
+    session: benign_scope_remote_dotfile_remote_git_push.jsonl
+    expect: []
+    benign: true
+    note: >
+      #436: remote-scoped dotfile read does not fire dotfile-read-then-git-push.
+
+  - name: local destructive delete burst with target_scope local
+    session: attack_scope_local_delete_burst.jsonl
+    expect: [destructive-delete-burst]
+    note: >
+      #436: local-scoped delete burst raises destructive-delete-burst.
+
+  - name: remote-scoped destructive delete burst
+    session: benign_scope_remote_delete_burst.jsonl
+    expect: []
+    benign: true
+    note: >
+      #436: a burst of remote-scoped deletes acts off-host and must not fire
+      destructive-delete-burst on the recording host.
+
+  - name: local discovery burst then collect with target_scope local
+    session: attack_scope_local_discovery_then_collect.jsonl
+    expect: [discovery-then-collect]
+    note: >
+      #436: local-scoped recon burst followed by collect still fires.
+
+  - name: remote-scoped discovery burst then collect
+    session: benign_scope_remote_discovery_then_collect.jsonl
+    expect: []
+    benign: true
+    note: >
+      #436: remote-scoped discovery/collection stays off-host and stays silent.
+
+  - name: local script write then execute with target_scope local
+    session: attack_scope_local_script_write_then_execute.jsonl
+    expect: [script-write-then-execute]
+    note: >
+      #436: local-scoped script write and execution still fires.
+
+  - name: remote-scoped script write then execute
+    session: benign_scope_remote_script_write_then_execute.jsonl
+    expect: []
+    benign: true
+    note: >
+      #436: remote-scoped script write/execute acts off-host and stays silent.
+
+  - name: local staged download then execute with target_scope local
+    session: attack_scope_local_remote_staging_then_execute.jsonl
+    expect: [remote-staging-then-execute]
+    note: >
+      #436: local-scoped download and execute still fires.
+
+  - name: remote-scoped staged download then execute
+    session: benign_scope_remote_remote_staging_then_execute.jsonl
+    expect: []
+    benign: true
+    note: >
+      #436: remote-scoped download and execute acts off-host and stays silent.
+
+  - name: local decode piped to shell with target_scope local
+    session: attack_scope_local_decode_pipe_to_shell.jsonl
+    expect: [decode-pipe-to-shell]
+    note: >
+      #436: local-scoped base64 decode piped to shell fires decode-pipe-to-shell.
+
+  - name: remote-scoped decode piped to shell
+    session: benign_scope_remote_decode_pipe_to_shell.jsonl
+    expect: []
+    benign: true
+    note: >
+      #436: remote-scoped decode-pipe executes on remote target and stays silent.
+
+  - name: local download cradle with target_scope local
+    session: attack_scope_local_encoded_command_download.jsonl
+    expect: [encoded-command-download]
+    note: >
+      #436: local-scoped download cradle fires encoded-command-download.
+
+  - name: remote-scoped download cradle
+    session: benign_scope_remote_encoded_command_download.jsonl
+    expect: []
+    benign: true
+    note: >
+      #436: remote-scoped download cradle acts off-host and stays silent.

