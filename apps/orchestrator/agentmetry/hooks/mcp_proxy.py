@@ -38,6 +38,11 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from agentmetry.core.audit.target_scope import (
+    VALID_TARGET_SCOPES as VALID_TARGET_SCOPES,
+    acts_on_recording_host as acts_on_recording_host,
+    get_target_scope as get_target_scope,
+)
 from agentmetry.hooks.ingest import hash_arguments, post_ingest
 from agentmetry.core.diagnostics.mcp_schema import (
     ToolsListBuffer,
@@ -73,7 +78,37 @@ def _source_app() -> str:
     return os.environ.get("AGENTMETRY_SOURCE_APP", "mcp_proxy")
 
 
-VALID_TARGET_SCOPES = frozenset({"local", "remote", "unknown"})
+def _warn_scope(message: str) -> None:
+    print(f"agentmetry mcp-proxy: warning: {message}", file=sys.stderr)
+
+
+def _normalize_scope_value(tool_key: str, raw_scope: Any, source: str) -> str:
+    v_str = str(raw_scope).strip().lower()
+    if v_str in VALID_TARGET_SCOPES:
+        return v_str
+    _warn_scope(
+        f"unknown target_scope {v_str!r} for tool {tool_key!r} (from {source}); "
+        "defaulting to 'unknown'"
+    )
+    return "unknown"
+
+
+def _parse_kv_scope_item(item: str, source: str) -> tuple[str, str] | None:
+    if "=" in item:
+        k, v = item.split("=", 1)
+    elif ":" in item:
+        k, v = item.split(":", 1)
+    else:
+        _warn_scope(
+            f"ignoring malformed tool scope entry {item!r} (from {source}); "
+            "expected TOOL=SCOPE"
+        )
+        return None
+    tool_key = k.strip()
+    if not tool_key:
+        _warn_scope(f"ignoring empty tool name in {item!r} (from {source})")
+        return None
+    return tool_key, _normalize_scope_value(tool_key, v, source)
 
 
 def parse_tool_scopes(
@@ -88,7 +123,7 @@ def parse_tool_scopes(
       or comma/semicolon-separated 'read_note=local,emp3r0r_cat=remote'
 
     Valid scopes: 'local', 'remote', 'unknown'.
-    Any invalid or unconfigured scope normalizes to 'unknown'.
+    Any invalid or unconfigured scope normalizes to 'unknown' with a stderr warning.
     """
     mapping: dict[str, str] = {}
 
@@ -98,58 +133,36 @@ def parse_tool_scopes(
         if raw_env.startswith("{") and raw_env.endswith("}"):
             try:
                 data = json.loads(raw_env)
-                if isinstance(data, dict):
-                    for k, v in data.items():
-                        v_str = str(v).strip().lower()
-                        mapping[str(k).strip()] = v_str if v_str in VALID_TARGET_SCOPES else "unknown"
-            except json.JSONDecodeError:
-                pass
+            except json.JSONDecodeError as exc:
+                data = None
+                _warn_scope(
+                    f"invalid JSON in AGENTMETRY_MCP_TOOL_SCOPES ({exc}); "
+                    "using 'unknown' target_scope"
+                )
+            if isinstance(data, dict):
+                for k, v in data.items():
+                    tool_key = str(k).strip()
+                    mapping[tool_key] = _normalize_scope_value(
+                        tool_key, v, "AGENTMETRY_MCP_TOOL_SCOPES"
+                    )
+            elif data is not None:
+                _warn_scope(
+                    "AGENTMETRY_MCP_TOOL_SCOPES must be a JSON object or TOOL=SCOPE list"
+                )
         else:
             items = [item.strip() for item in raw_env.replace(";", ",").split(",") if item.strip()]
             for item in items:
-                if "=" in item:
-                    k, v = item.split("=", 1)
-                elif ":" in item:
-                    k, v = item.split(":", 1)
-                else:
-                    continue
-                v_str = v.strip().lower()
-                mapping[k.strip()] = v_str if v_str in VALID_TARGET_SCOPES else "unknown"
+                parsed = _parse_kv_scope_item(item, "AGENTMETRY_MCP_TOOL_SCOPES")
+                if parsed is not None:
+                    mapping[parsed[0]] = parsed[1]
 
     if arg_scopes:
         for item in arg_scopes:
-            item = item.strip()
-            if "=" in item:
-                k, v = item.split("=", 1)
-            elif ":" in item:
-                k, v = item.split(":", 1)
-            else:
-                continue
-            v_str = v.strip().lower()
-            mapping[k.strip()] = v_str if v_str in VALID_TARGET_SCOPES else "unknown"
+            parsed = _parse_kv_scope_item(item.strip(), "--scope/--tool-scope")
+            if parsed is not None:
+                mapping[parsed[0]] = parsed[1]
 
     return mapping
-
-
-def get_target_scope(event_or_tool: dict[str, Any]) -> str:
-    """Return the target scope ('local', 'remote', or 'unknown') of an event or tool dict.
-
-    Legacy events and unconfigured tools read as 'unknown'.
-    """
-    if "tool" in event_or_tool and isinstance(event_or_tool["tool"], dict):
-        scope = event_or_tool["tool"].get("target_scope")
-    else:
-        scope = event_or_tool.get("target_scope")
-    return scope if scope in VALID_TARGET_SCOPES else "unknown"
-
-
-def acts_on_recording_host(event: dict[str, Any]) -> bool:
-    """Predicate: does the event act on the local recording host?
-
-    Remote tool executions are excluded from activity statements about the
-    local recording host.
-    """
-    return get_target_scope(event) != "remote"
 
 
 def _qualified(server_name: str, tool_name: str) -> str:

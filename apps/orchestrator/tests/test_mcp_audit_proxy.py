@@ -359,3 +359,120 @@ def test_parse_tool_scopes_cli_and_env():
     assert env_scopes["emp3r0r__rm"] == "remote"
     assert env_scopes["editor"] == "local"
 
+
+def test_parse_tool_scopes_warns_on_unknown_values(capsys):
+    """Unknown values in CLI flags and AGENTMETRY_MCP_TOOL_SCOPES emit stderr warnings."""
+    cli_scopes = proxy.parse_tool_scopes(["emp3r0r_cat=bogus"])
+    assert cli_scopes["emp3r0r_cat"] == "unknown"
+    err = capsys.readouterr().err
+    assert "bogus" in err
+    assert "unknown" in err
+
+    env_json_scopes = proxy.parse_tool_scopes([], env_val='{"emp3r0r_rm": "weird"}')
+    assert env_json_scopes["emp3r0r_rm"] == "unknown"
+    err = capsys.readouterr().err
+    assert "weird" in err
+    assert "AGENTMETRY_MCP_TOOL_SCOPES" in err
+
+    env_kv_scopes = proxy.parse_tool_scopes([], env_val="emp3r0r_ls=external_box")
+    assert env_kv_scopes["emp3r0r_ls"] == "unknown"
+    err = capsys.readouterr().err
+    assert "external_box" in err
+
+
+@pytest.mark.asyncio
+async def test_ingest_carries_target_scope_to_stored_event(tmp_path: Path, monkeypatch):
+    """Proxy payloads keep tool.target_scope across ExternalIngestBody and trail storage."""
+    from agentmetry.api.routes.audit import ExternalIngestBody
+    from agentmetry.core.audit.ingest import ingest_external_event, reset_ingest_sink_cache
+    from agentmetry.core.audit.trail_chain import unwrap_trail_record
+    from agentmetry.core.audit.trail_db import get_trail_db, reset_trail_db
+    from agentmetry.core.config import settings
+
+    jsonl = tmp_path / "audit-forward.jsonl"
+    monkeypatch.setattr(settings, "audit_export_path", jsonl)
+    monkeypatch.setattr(settings, "audit_export_enabled", True)
+    monkeypatch.setattr(settings, "audit_db_path", tmp_path / "audit.db")
+    monkeypatch.setattr(settings, "audit_ingest_enabled", True)
+    monkeypatch.setattr(settings, "audit_sink", "file")
+    reset_trail_db()
+    reset_ingest_sink_cache()
+
+    scopes = {"read_note": "local", "emp3r0r_cat": "remote"}
+    for name in ("read_note", "emp3r0r_cat"):
+        payload = proxy.build_call_payload(
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": {}}},
+            "emp3r0r_c2",
+            "sess-ingest-436",
+            tool_scopes=scopes,
+        )
+        assert payload is not None
+        validated = ExternalIngestBody(**payload).model_dump(exclude_none=True)
+        await ingest_external_event(validated)
+
+    lines = [unwrap_trail_record(json.loads(line)) for line in jsonl.read_text(encoding="utf-8").splitlines() if line]
+    by_tool = {ev["tool"]["name"]: ev for ev in lines if "tool" in ev}
+    assert by_tool["read_note"]["tool"]["target_scope"] == "local"
+    assert by_tool["emp3r0r_cat"]["tool"]["target_scope"] == "remote"
+
+    db_events = get_trail_db().session("sess-ingest-436")
+    db_by_tool = {ev["tool"]["name"]: ev for ev in db_events if "tool" in ev}
+    assert db_by_tool["read_note"]["tool"]["target_scope"] == "local"
+    assert db_by_tool["emp3r0r_cat"]["tool"]["target_scope"] == "remote"
+
+    reset_trail_db()
+    reset_ingest_sink_cache()
+
+
+def test_remote_tool_does_not_produce_local_host_mitre_or_host_detections():
+    """Remote-scoped MCP calls must not earn local-host ATT&CK techniques or fire host rules."""
+    from agentmetry.core.audit.detection.rules import (
+        rule_destructive_delete_burst,
+        rule_discovery_then_collect,
+    )
+    from agentmetry.core.audit.external import build_external_canonical
+    from agentmetry.core.audit.mitre import get_mitre_mapping
+
+    assert get_mitre_mapping("emp3r0r.read_file", target_scope="remote") is None
+    assert get_mitre_mapping("emp3r0r.read_file", target_scope="local") is not None
+
+    remote_events = []
+    local_events = []
+    for scope, bucket in (("remote", remote_events), ("local", local_events)):
+        for i in range(6):
+            bucket.append(build_external_canonical({
+                "source_app": "mcp_proxy",
+                "adapter": "mcp_audit_proxy",
+                "event_type": "tool_called",
+                "correlation_id": f"sess-{scope}",
+                "timestamp_utc": f"2026-12-06T00:00:0{i}Z",
+                "tool": {"qualified": "emp3r0r.ls", "server": "emp3r0r", "input_hash": "a" * 64, "target_scope": scope},
+            }))
+        bucket.append(build_external_canonical({
+            "source_app": "mcp_proxy",
+            "adapter": "mcp_audit_proxy",
+            "event_type": "tool_called",
+            "correlation_id": f"sess-{scope}",
+            "timestamp_utc": "2026-12-06T00:00:10Z",
+            "tool": {"qualified": "emp3r0r.read_file", "server": "emp3r0r", "input_hash": "b" * 64, "target_scope": scope},
+        }))
+        for i in range(5):
+            bucket.append(build_external_canonical({
+                "source_app": "mcp_proxy",
+                "adapter": "mcp_audit_proxy",
+                "event_type": "tool_called",
+                "correlation_id": f"sess-{scope}",
+                "timestamp_utc": f"2026-12-06T00:01:0{i}Z",
+                "tool": {"qualified": "emp3r0r.delete_file", "server": "emp3r0r", "input_hash": "c" * 64, "target_scope": scope},
+            }))
+
+    assert all("mitre" not in ev["tool"] for ev in remote_events)
+    assert any("mitre" in ev["tool"] for ev in local_events)
+
+    assert rule_discovery_then_collect(remote_events) == []
+    assert rule_destructive_delete_burst(remote_events) == []
+
+    assert len(rule_discovery_then_collect(local_events)) == 1
+    assert len(rule_destructive_delete_burst(local_events)) == 1
+
+
