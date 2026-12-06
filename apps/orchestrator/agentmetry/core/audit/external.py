@@ -13,6 +13,7 @@ from agentmetry.core.account import account_from_claim
 from agentmetry.core.audit.identity import identity_fields
 from agentmetry.core.audit.hashing import arguments_fingerprint
 from agentmetry.core.audit.redaction import scrub_arg_values, scrub_secrets
+from agentmetry.core.audit.target_scope import VALID_TARGET_SCOPES
 from agentmetry.core.audit.run_context import (
     actor_from_initiator,
     build_initiator,
@@ -271,6 +272,12 @@ def build_external_canonical(payload: dict[str, Any]) -> dict[str, Any]:
             event["tool"]["command"] = scrub_secrets(command)[:4096]
         if isinstance(tool_arguments, dict):
             event["tool"]["arguments"] = scrub_arg_values(tool_arguments)
+        raw_scope = tool_block.get("target_scope")
+        if isinstance(raw_scope, str) and raw_scope.strip():
+            scope = raw_scope.strip().lower()
+            event["tool"]["target_scope"] = (
+                scope if scope in VALID_TARGET_SCOPES else "unknown"
+            )
 
         # Hook-side command classification labels. In the default hashed-only
         # config these are the ONLY detection signal the command leaves behind.

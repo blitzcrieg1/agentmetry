@@ -38,6 +38,11 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from agentmetry.core.audit.target_scope import (
+    VALID_TARGET_SCOPES as VALID_TARGET_SCOPES,
+    acts_on_recording_host as acts_on_recording_host,
+    get_target_scope as get_target_scope,
+)
 from agentmetry.hooks.ingest import hash_arguments, post_ingest
 from agentmetry.core.diagnostics.mcp_schema import (
     ToolsListBuffer,
@@ -71,6 +76,93 @@ def _correlation_id() -> str:
 
 def _source_app() -> str:
     return os.environ.get("AGENTMETRY_SOURCE_APP", "mcp_proxy")
+
+
+def _warn_scope(message: str) -> None:
+    print(f"agentmetry mcp-proxy: warning: {message}", file=sys.stderr)
+
+
+def _normalize_scope_value(tool_key: str, raw_scope: Any, source: str) -> str:
+    v_str = str(raw_scope).strip().lower()
+    if v_str in VALID_TARGET_SCOPES:
+        return v_str
+    _warn_scope(
+        f"unknown target_scope {v_str!r} for tool {tool_key!r} (from {source}); "
+        "defaulting to 'unknown'"
+    )
+    return "unknown"
+
+
+def _parse_kv_scope_item(item: str, source: str) -> tuple[str, str] | None:
+    if "=" in item:
+        k, v = item.split("=", 1)
+    elif ":" in item:
+        k, v = item.split(":", 1)
+    else:
+        _warn_scope(
+            f"ignoring malformed tool scope entry {item!r} (from {source}); "
+            "expected TOOL=SCOPE"
+        )
+        return None
+    tool_key = k.strip()
+    if not tool_key:
+        _warn_scope(f"ignoring empty tool name in {item!r} (from {source})")
+        return None
+    return tool_key, _normalize_scope_value(tool_key, v, source)
+
+
+def parse_tool_scopes(
+    arg_scopes: list[str] | None = None, env_val: str | None = None
+) -> dict[str, str]:
+    """Parse operator configuration mapping tool names to target scopes.
+
+    Scopes can be passed as CLI arguments:
+      --scope read_note=local --scope emp3r0r_cat=remote
+    or via environment variable AGENTMETRY_MCP_TOOL_SCOPES:
+      AGENTMETRY_MCP_TOOL_SCOPES='{"read_note": "local", "emp3r0r_cat": "remote"}'
+      or comma/semicolon-separated 'read_note=local,emp3r0r_cat=remote'
+
+    Valid scopes: 'local', 'remote', 'unknown'.
+    Any invalid or unconfigured scope normalizes to 'unknown' with a stderr warning.
+    """
+    mapping: dict[str, str] = {}
+
+    raw_env = env_val if env_val is not None else os.environ.get("AGENTMETRY_MCP_TOOL_SCOPES", "")
+    if raw_env and raw_env.strip():
+        raw_env = raw_env.strip()
+        if raw_env.startswith("{") and raw_env.endswith("}"):
+            try:
+                data = json.loads(raw_env)
+            except json.JSONDecodeError as exc:
+                data = None
+                _warn_scope(
+                    f"invalid JSON in AGENTMETRY_MCP_TOOL_SCOPES ({exc}); "
+                    "using 'unknown' target_scope"
+                )
+            if isinstance(data, dict):
+                for k, v in data.items():
+                    tool_key = str(k).strip()
+                    mapping[tool_key] = _normalize_scope_value(
+                        tool_key, v, "AGENTMETRY_MCP_TOOL_SCOPES"
+                    )
+            elif data is not None:
+                _warn_scope(
+                    "AGENTMETRY_MCP_TOOL_SCOPES must be a JSON object or TOOL=SCOPE list"
+                )
+        else:
+            items = [item.strip() for item in raw_env.replace(";", ",").split(",") if item.strip()]
+            for item in items:
+                parsed = _parse_kv_scope_item(item, "AGENTMETRY_MCP_TOOL_SCOPES")
+                if parsed is not None:
+                    mapping[parsed[0]] = parsed[1]
+
+    if arg_scopes:
+        for item in arg_scopes:
+            parsed = _parse_kv_scope_item(item.strip(), "--scope/--tool-scope")
+            if parsed is not None:
+                mapping[parsed[0]] = parsed[1]
+
+    return mapping
 
 
 def _qualified(server_name: str, tool_name: str) -> str:
@@ -144,7 +236,11 @@ def build_schema_unavailable_payload(
 
 
 def build_call_payload(
-    msg: dict[str, Any], server_name: str, correlation_id: str
+    msg: dict[str, Any],
+    server_name: str,
+    correlation_id: str,
+    *,
+    tool_scopes: dict[str, str] | None = None,
 ) -> dict[str, Any] | None:
     """Build an ingest payload for a tools/call request, or None if not a call."""
     if msg.get("method") != "tools/call":
@@ -153,6 +249,18 @@ def build_call_payload(
     tool_name = str(params.get("name") or "")
     arguments = params.get("arguments")
     clean = arguments if isinstance(arguments, dict) else {"raw": arguments}
+    qualified = _qualified(server_name, tool_name)
+
+    # Operator-configured target scope per tool (local, remote, unknown)
+    target_scope = "unknown"
+    if tool_scopes:
+        if tool_name in tool_scopes:
+            target_scope = tool_scopes[tool_name]
+        elif qualified in tool_scopes:
+            target_scope = tool_scopes[qualified]
+    if target_scope not in VALID_TARGET_SCOPES:
+        target_scope = "unknown"
+
     return {
         "source_app": _source_app(),
         "adapter": "mcp_audit_proxy",
@@ -160,9 +268,10 @@ def build_call_payload(
         "correlation_id": correlation_id,
         "initiator": {"actor_type": "agent", "trigger": "manual", "operator_id": "local"},
         "tool": {
-            "qualified": _qualified(server_name, tool_name),
+            "qualified": qualified,
             "server": server_name,
             "input_hash": hash_arguments(clean),
+            "target_scope": target_scope,
         },
     }
 
@@ -203,7 +312,11 @@ def build_error_payload(
 
 
 async def _relay_stdin(
-    writer: asyncio.StreamWriter, server_name: str, pending: dict[str, dict[str, str]]
+    writer: asyncio.StreamWriter,
+    server_name: str,
+    pending: dict[str, dict[str, str]],
+    *,
+    tool_scopes: dict[str, str] | None = None,
 ) -> None:
     correlation = _correlation_id()
     while True:
@@ -227,7 +340,7 @@ async def _relay_stdin(
         if method == "tools/list" and rid is not None:
             pending[str(rid)] = {"kind": "list", "server": server_name}
             continue
-        payload = build_call_payload(msg, server_name, correlation)
+        payload = build_call_payload(msg, server_name, correlation, tool_scopes=tool_scopes)
         if payload is None:
             continue
         # Remember this request id so an error response can be matched to it.
@@ -338,7 +451,12 @@ def _child_env() -> dict[str, str]:
     return env
 
 
-async def run_proxy(command: list[str], server_name: str) -> int:
+async def run_proxy(
+    command: list[str],
+    server_name: str,
+    *,
+    tool_scopes: dict[str, str] | None = None,
+) -> int:
     proc = await asyncio.create_subprocess_exec(
         *(_guard_wrap(command) or command),
         stdin=asyncio.subprocess.PIPE,
@@ -354,7 +472,9 @@ async def run_proxy(command: list[str], server_name: str) -> int:
     pending: dict[str, dict[str, str]] = {}
     list_buf = ToolsListBuffer()
     handshake: dict[str, Any] = {}
-    stdin_task = asyncio.create_task(_relay_stdin(proc.stdin, server_name, pending))
+    stdin_task = asyncio.create_task(
+        _relay_stdin(proc.stdin, server_name, pending, tool_scopes=tool_scopes)
+    )
     stdout_task = asyncio.create_task(
         _relay_stdout(proc.stdout, pending, server_name, list_buf, handshake)
     )
@@ -400,15 +520,24 @@ def main(argv: list[str] | None = None) -> int:
         "everything else passes through unchanged.",
     )
     parser.add_argument("--server", default="", help="name for qualified tool ids (default: from the command)")
+    parser.add_argument(
+        "--scope",
+        "--tool-scope",
+        dest="scopes",
+        action="append",
+        default=[],
+        help="operator target scope per tool (e.g. --scope read_file=local --scope emp3r0r_cat=remote)",
+    )
     parser.add_argument("command", nargs=argparse.REMAINDER, help="the MCP server command, after --")
     args = parser.parse_args(argv)
     cmd = args.command
     if cmd and cmd[0] == "--":
         cmd = cmd[1:]
     if not cmd:
-        print("Usage: agentmetry mcp-proxy [--server NAME] -- command ...", file=sys.stderr)
+        print("Usage: agentmetry mcp-proxy [--server NAME] [--scope TOOL=SCOPE] -- command ...", file=sys.stderr)
         return 2
-    return asyncio.run(run_proxy(cmd, args.server or server_name(cmd)))
+    tool_scopes = parse_tool_scopes(args.scopes)
+    return asyncio.run(run_proxy(cmd, args.server or server_name(cmd), tool_scopes=tool_scopes))
 
 
 if __name__ == "__main__":
