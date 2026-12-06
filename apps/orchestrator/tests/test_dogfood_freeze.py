@@ -8,6 +8,8 @@ same kind of promise as an install command nobody runs.
 
 from __future__ import annotations
 
+import pytest
+
 from agentmetry.core.audit import dogfood
 
 
@@ -15,13 +17,14 @@ def test_fingerprint_is_stable_across_calls():
     assert dogfood.ruleset_fingerprint() == dogfood.ruleset_fingerprint()
 
 
-def test_fingerprint_moves_when_a_rule_source_changes(tmp_path, monkeypatch):
+@pytest.mark.parametrize("source", ["core/audit/detection/rules.py", "core/audit/entity_index.py"])
+def test_fingerprint_moves_when_a_rule_source_changes(tmp_path, monkeypatch, source):
     """Whole-file hashing is blunt on purpose: it cannot miss a real change."""
     before = dogfood.ruleset_fingerprint()
 
     real_root = dogfood._package_root()
     fake_root = tmp_path / "orch"
-    for rel in dogfood._RULESET_SOURCES:
+    for rel in set(dogfood._RULESET_SOURCES) | {source}:
         dst = fake_root / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         dst.write_bytes((real_root / rel).read_bytes())
@@ -29,7 +32,7 @@ def test_fingerprint_moves_when_a_rule_source_changes(tmp_path, monkeypatch):
 
     assert dogfood.ruleset_fingerprint() == before, "copying the sources changed nothing"
 
-    tampered = fake_root / "core/audit/detection/rules.py"
+    tampered = fake_root / source
     tampered.write_bytes(tampered.read_bytes() + b"\n# severity tuning\n")
     assert dogfood.ruleset_fingerprint() != before
 

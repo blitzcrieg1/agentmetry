@@ -31,6 +31,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import shutil
 import sys
 import uuid
@@ -46,6 +47,19 @@ from agentmetry.core.diagnostics.mcp_schema import (
     parse_initialize_result,
 )
 from agentmetry.core.scanner.injection import scan_tools_injection
+
+#: Terminal control characters stripped from MCP-server text before it is
+#: recorded in the trail or printed: a malicious server must not be able to
+#: rewrite an operator's terminal or forge log lines via the trail (#sunfire
+#: CWE-117). Line breaks and tabs become one space. Mirrors
+#: core/diagnostics/mcp_inventory._CONTROL_CHARS and _LINE_BREAKS.
+_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+_LINE_BREAKS = re.compile(r"[\t\n\r\u2028\u2029]+")
+_MAX_REASON = 4096
+
+
+def _clean_server_text(value: Any) -> str:
+    return _CONTROL_CHARS.sub("", _LINE_BREAKS.sub(" ", str(value)))[:_MAX_REASON]
 
 # Per-process session id — ties every tool call in this MCP connection together.
 _SESSION_ID = uuid.uuid4().hex
@@ -267,7 +281,7 @@ def build_error_payload(
     """
     err = msg.get("error")
     if err:
-        reason = str(err.get("message") if isinstance(err, dict) else err) or "mcp_error"
+        reason = _clean_server_text(err.get("message") if isinstance(err, dict) else err) or "mcp_error"
     else:
         result = msg.get("result")
         if not (isinstance(result, dict) and result.get("isError") is True):
@@ -363,7 +377,7 @@ async def _relay_stdout(
                 # fingerprint no server ever served, reported as a rug pull.
                 list_buf.reset()
                 err = msg.get("error")
-                reason = str(err.get("message") if isinstance(err, dict) else err)
+                reason = _clean_server_text(err.get("message") if isinstance(err, dict) else err)
                 # Dropping the pages stops the false positive. It does not
                 # record that we tried and failed, and silence is not the same
                 # as unknown: an operator reading a quiet week cannot tell a
@@ -382,7 +396,7 @@ async def _relay_stdout(
                         server_name,
                         done,
                         correlation,
-                        server_version=str(handshake.get("server_version") or ""),
+                        server_version=_clean_server_text(handshake.get("server_version") or ""),
                         list_changed=handshake.get("list_changed"),
                     ),
                     quiet=True,

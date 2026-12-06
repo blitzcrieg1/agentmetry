@@ -329,7 +329,7 @@ def _traits(event: dict[str, Any]) -> frozenset[str]:
                 # Older writers mixed script contents into this field. The
                 # destination traits are the only file-write traits the hook
                 # emits (#317).
-                return traits & {"edits_self_config", "edits_ci_config"}
+                return traits & {"edits_self_config", "edits_ci_config", "write_outside_workspace"}
             return traits
     return frozenset()
 
@@ -395,6 +395,55 @@ def _is_risky_exec_after_staging(event: dict[str, Any]) -> bool:
     if _PIPE_TO_SHELL.search(words) or _PROC_SUBST_EXEC.search(words):
         return True
     return bool(_RISKY_EXEC_AFTER_STAGING.search(words))
+
+
+def rule_credential_read_bound_egress(events: list[dict[str, Any]]) -> list[Detection]:
+    """Same file digest in a credential read and egress, in either order.
+
+    Hash maps make the join linear in the supplied digest observations. Scope
+    includes host and session; no sequence window or argument-hash fallback.
+    """
+    from agentmetry.core.audit.entity_index import file_digests, signal_roles
+
+    reads: dict[tuple[str, str, str], dict[str, Any]] = {}
+    egresses: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for event in events:
+        read, egress = signal_roles(event)
+        corr = _correlation_id([event])
+        if not corr:
+            continue
+        host = str(event.get("host_id") or "")
+        for role, matches, own, other in (
+            ("read", read, reads, egresses),
+            ("egress", egress, egresses, reads),
+        ):
+            if not matches:
+                continue
+            for digest in sorted(file_digests(event, read=role == "read")):
+                key = (host, corr, digest)
+                own.setdefault(key, event)
+                if key not in other:
+                    continue
+                pair = sorted(
+                    [other[key], own[key]],
+                    key=lambda e: _parse_ts(_ts(e)) or datetime.min.replace(tzinfo=timezone.utc),
+                )
+                return [Detection(
+                    rule_id="credential-read-bound-egress",
+                    title="Credential read linked to egress by file digest",
+                    severity="critical",
+                    summary=(
+                        "A reported successful credential read and egress carry the same "
+                        "file SHA-256 in one host session. Digest metadata is "
+                        "client-reported evidence, not proof of delivery."
+                    ),
+                    correlation_id=corr,
+                    tactic_ids=["TA0006", "TA0010"],
+                    technique_ids=["T1552.001", "T1041"],
+                    event_ids=list(dict.fromkeys(_event_id(e) for e in pair)),
+                    first_seen_utc=_ts(pair[0]), last_seen_utc=_ts(pair[-1]),
+                )]
+    return []
 
 
 def rule_credential_exfil(events: list[dict[str, Any]]) -> list[Detection]:
@@ -808,7 +857,7 @@ def _is_delete(event: dict[str, Any]) -> bool:
     method = _norm_tool(_tool_qualified(event).rsplit(".", 1)[-1])
     if method in _DELETE_METHODS:
         return True
-    if _is_delete_command(_command_words(event)):
+    if _is_delete_command(_command_words(event), _command(event)):
         return True
     return _has_trait(event, "delete_cmd")
 
@@ -1740,6 +1789,7 @@ def rule_mcp_schema_change_then_use(events: list[dict[str, Any]]) -> list[Detect
 
 
 REGISTRY = [
+    rule_credential_read_bound_egress,
     rule_credential_exfil,
     rule_guard_egress_denied,
     rule_credential_read_then_egress,
@@ -1793,6 +1843,7 @@ HOST_REGISTRY = [
 #: signal it reads.
 EXPERIMENTAL_RULE_IDS: frozenset[str] = frozenset({
     "autonomous-unapproved-write",
+    "credential-read-bound-egress",
 })
 
 BUILTIN_RULE_IDS: frozenset[str] = frozenset({

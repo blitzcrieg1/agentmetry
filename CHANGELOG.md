@@ -5,11 +5,258 @@ All notable changes to Agentmetry are recorded here. The format follows
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) once out of
 alpha. While in **public alpha**, minor versions may carry breaking changes to
 APIs and integration surfaces. The canonical event schema is versioned
-separately (currently `1.3.0`) and changes additively.
+separately (currently `1.4.0`) and changes additively.
+
+Each release states its ruleset fingerprint, the hash `agentmetry dogfood` uses
+to tell whether two weeks measured the same rules. The lines for 0.14.0 to
+0.22.0 were added on 2026-12-01, computed from the tagged sources.
 
 ## [Unreleased]
 
+### Added
+
+- Reader-only entity correlation for #539. An additive canonical schema 1.4.0
+  documents optional file-digest metadata. A local SQLite entity index derives
+  allowlisted identifiers and durable observations from the existing JSONL
+  trail. The experimental `credential-read-bound-egress` rule joins credential
+  access and egress by the same SHA-256 within one host session, in either
+  order, beyond the sequence window and live event cap. No hook stamps digests
+  and no file contents are read. The rule fires on nothing in today's trails
+  until a producer stamps a digest. Digest-free live events skip the index,
+  and digest-bearing live events never backfill the trail. Index storage
+  failures are logged without rejecting recorded events or suppressing other
+  rules. Historical queries backfill outside the HTTP event loop. Three
+  synthetic corpus cases bring the benchmark to 148 cases, 75 expected
+  detections, zero misses and zero false positives. Private history replay remains a maintainer gate before merge.
+
+- **Writes outside the workspace are labelled.** A write that targets a
+  credential store under the user's home (`~/.ssh`, `~/.aws`) or an
+  autostart location (`.config/autostart`, `Library/LaunchAgents`, the
+  Windows Startup folder) carries the `write_outside_workspace`
+  observation. Autostart writes map to ATT&CK T1547 (Boot or Logon
+  Autostart Execution); a credential-store write maps to T1098 (Account
+  Manipulation) only when the file it lands on re-keys the account
+  (`authorized_keys`, `authorized_keys2`, `~/.aws/credentials`) — routine
+  writes such as `ssh-keyscan` output appended to `known_hosts` or a Host
+  block in `~/.ssh/config` carry the label but keep the generic mapping,
+  and a home directory inside a project tree (a fixture under
+  `tests/fixtures/home/<user>/`) earns neither. The label is an
+  observation only: no rule fires from it yet, so the corpus attack case
+  that pairs a planted key with exfiltration fires the existing
+  `credential-exfil` rule on the exfiltration event, not a detection of
+  this label. Community contribution by @rumangsanya (#543), the last
+  slice of #317.
+
+- **Three corpus cases cover the new label.** An attack case pairs a
+  planted `authorized_keys` write with credential exfiltration; two
+  benign cases cover home directories inside a project tree and routine
+  SSH store writes. The bundled benchmark grows to 130 cases with 67
+  expected findings, still zero misses and zero false positives.
+
+- **`doctor` names Mistral Vibe when it is installed and unrecorded.**
+  Agentmetry has no Vibe adapter, and nothing said so: Vibe ran on a
+  machine with the recorder installed and the trail held no event from
+  it. `doctor` now warns when it finds Vibe's state (`~/.vibe`, or
+  `VIBE_HOME`), says `hooks install` cannot fix it, and links #555.
+  `doctor --json` lists it under the new `hooks_unrecordable` key.
+  Vibe is kept out of the heartbeat's `hook_coverage` and out of
+  `hooks status`, since an `uncovered` agent there tells a fleet that
+  installing hooks will help, and for Vibe it cannot.
+
+- **The mapper names the ThreatLabz campaign's remaining techniques (#359).**
+  ProjectDiscovery's `httpx` joins the network-service scanners (T1046) --
+  only with a prober flag (`-l`, `-list`, `-title`), because encode's
+  `httpx[cli]` client shares the name and reads one URL -- `sqlmap` maps to
+  T1190 Exploit Public-Facing Application, an ssh reverse tunnel or SOCKS
+  proxy (`-R`/`-D`) maps to T1572 Protocol Tunneling, and Backblaze's
+  `b2 upload-file` (both spellings, and `b2 sync` towards a `b2://`
+  destination) maps to T1567.002 Exfiltration to Cloud Storage, the
+  technique `rclone copy ... b2:` already earned. All were recorded as
+  T1059.004 Unix Shell before. A local forward (`ssh -L`) stays execution:
+  through a bastion it is how a developer reaches a database, and counting
+  it as C2 made a credential read followed by a local forward a critical
+  `credential-exfil`. The tunnel scan steps over option arguments (`-p`,
+  `-o`, `-i`, `-J`, `-F`, `-l`), and the flag class is case-sensitive,
+  because ssh's flags are: `-l` is the login name, not a tunnel.
+
+- **Posture flags agents pointed at a model server that is not the vendor's
+  API (#359).** A Claude Code `env.ANTHROPIC_BASE_URL`, a Codex
+  `openai_base_url`, or the base URL of the Codex provider that
+  `model_provider` actually selects, naming a host other than the vendor's
+  own API, is a high-severity finding carrying the host only: prompts, file
+  reads and tool results go to whoever operates that endpoint. The
+  selection is read across the user file, the profile files and the
+  project file, because Codex merges a profile (`codex --profile work`)
+  over `config.toml`: a provider defined in one file and selected in
+  another is flagged, wherever the definition sits. Loopback
+  endpoints are not flagged (by address, so 127.0.0.2 counts), an
+  unselected provider entry is not flagged, and neither is a host the
+  operator approved in `AGENTMETRY_APPROVED_MODEL_HOSTS` -- a company
+  gateway or an Azure OpenAI tenant is a choice, not a finding.
+
+- **The detection corpus adds ThreatLabz campaign coverage (#359).** The
+  benchmark contains 145 cases (71 attack, 74 benign), with 74 expected
+  findings, zero misses, and zero false positives. The benign twin pins
+  that an authorised scanner sweep on the same tooling fires no rule, and
+  a further benign case pins that reading `.env` and then opening a local
+  forward to a database fires none either.
+
+### Fixed
+
+- **Git's global options no longer hide the subcommand (#562).** The
+  patterns that read `git <subcommand>` wanted the subcommand straight
+  after the verb, so `git -C data push <url> HEAD:main`,
+  `git -c core.sshCommand=ssh push <url> HEAD:main` and
+  `git -C repo push origin main` after a credential read fired nothing,
+  while the plain spelling fired `dotfile-read-then-git-push`. The push,
+  fetch/pull/clone, show, merge and `add` patterns now share one option
+  run (with `-C`/`-c` taking their value, `--git-dir` and `--work-tree`
+  in either spelling, `--no-pager`, `-P`, any other long option with or
+  without an `=` value, and the long options that take a separate value),
+  built from alternatives that cannot start where another starts, so the
+  run stays linear on adversarial input. Nine corpus cases pin it: the
+  three missed pushes, an option-spelled pull, a `--paginate` push and a
+  `--config-env` push fire their rules; an everyday option run, a
+  generic-option everyday run and an option-spelled push with no
+  credential read before it stay silent. The bundled benchmark grows to
+  154 cases with 80 expected findings, still zero misses and zero false
+  positives. One shape stays a known gap: a value quoted with spaces
+  (`-c "http.extraHeader=Authorization: Bearer x"`, `-C "my repo"`) is
+  blanked by the recorder's masking before classification, so the option
+  run never sees the quoted text, and covering it needs a pipeline
+  change rather than a wider regex.
+- **A base64 decode flag inside a cluster earns T1140 (#55).** The decode
+  pattern read `-d` only as a token of its own, so `base64 -di payload.b64`
+  (decode plus ignore-garbage) and `-id` collapsed into T1059.004 even
+  though the plain spellings mapped to T1140 Deobfuscate/Decode. The flag
+  token is now read for a d/D anywhere in it, after any run of flags, so
+  `base64 --ignore-garbage -d` maps too. The encoding forms carry no d:
+  `base64 -w0 file` and `base64 --wrap=0 file` stay execution, as does a
+  bare operand.
+- **The #329 false-positive shapes hold in their other spellings.** A file
+  named `hf` copied by `cp` was read as the Hugging Face CLI; the trait is
+  anchored to the start of a stage, past wrappers like `sudo` and `uvx`.
+  A quoted PowerShell state target (`Remove-Item 'Env:\X'`,
+  `-Confirm:$false`) counted as a deletion, because the masked view blanks
+  the quotes the exemption needs; it is judged on the raw text now. The
+  names-only `.env` spellings are covered whole: `sed -n 's/=.*//p'`,
+  `grep -o` with a pattern ending at `=`, a direct `awk -F= '{print $1}'`
+  with no pipe, and a `-f1,1` field list. Text written into a file by
+  `echo`, `printf` or a PowerShell content cmdlet no longer earns
+  `credential_access`/`private_key` from the paths it names. The same pass
+  closes the mirror image: a flag carrying its value (`awk -F=`,
+  `head -n 5`, `grep --color=never`) stopped the `.env` pattern before it
+  reached the file, so `awk -F= '{print $2}' .env` printed every value and
+  matched nothing. The anchor also covers a wrapper's own flags and
+  arguments (`sudo -E`, `timeout 60`), two-word runners (`uv run`,
+  `poetry run`, `pipx run`) and shell keywords (`if`, `then`, `do`, `!`);
+  and a `grep -o` pattern is names-only only when nothing before its final
+  `=` can match `=` itself, so `'^[A-Z_]+=.*='` still reads values.
+  Corpus: six cases added (140 total, 71 expected
+  findings, zero misses, zero false positives).
+
+- **A setup-script `export` of a token no longer opens the cloud-CLI
+  sequence.** `export HF_TOKEN=...` followed by `hf upload` fired
+  `credential-read-then-cloud-api` at critical, the mirror image of the
+  `source .env` shape #431 already excused: setting a variable provisions
+  the shell for the provider's own CLI, so a command that only assigns
+  variables now earns `credential_env_load` and does not start the
+  sequence. A later command that sends the token is still caught in that
+  command. The label applies only when the signal is the token itself: an
+  assignment naming a credential file (`export F=~/.aws/credentials`)
+  keeps its read, and a bare reference (`$NAME`, `${NAME}`) copies a token
+  already in the shell, so it keeps its read too -- only a literal value
+  provisions. The detection corpus adds two cases: the benign export-then-
+  upload shape and an attack case where the copied variable is sent to a
+  collector (142 cases, 73 expected findings, zero misses, zero false
+  positives); the literal token at the hook boundary remains an
+  `hf-token-exposed-in-command` finding, as recorded for the issuer cases.
+
+### Security
+
+These came from an automated security scan of this repository on
+2026-12-01 (Mistral Vibe's Sunfire plugin). The fixes landed in #548;
+two of them regressed and were corrected in #553. Three of them change
+what a working setup has to send: the OTel receiver, the WebSocket key
+and the input hash.
+
+- **The OTel receiver requires the API key.** `agentmetry otel` used to
+  accept any POST on loopback. With a key configured, which is the
+  default once the recorder has booted, it now answers 401 unless the
+  request carries `X-API-Key`. Add
+  `OTEL_EXPORTER_OTLP_HEADERS=X-API-Key=<key>` to Claude Code's
+  telemetry settings, using the same key the hooks send
+  (`AGENTMETRY_API_KEY`, else the ingest token in the data directory).
+  `agentmetry otel --print-env` prints that line with the key filled
+  in; the receiver's startup banner prints it with a placeholder, so the
+  key stays out of its logs. Request bodies over 8 MiB, and gzip bodies
+  that expand past 16 MiB, are refused with 413.
+
+- **WebSocket clients must send the key in a header.** `?token=` in the
+  WebSocket URL is no longer accepted while auth is on, because a URL
+  ends up in proxy and shell history. Send `X-API-Key` instead. The
+  dashboard signs in with its session cookie and is not affected. When
+  the Host header carries no port, the dashboard origin check now
+  compares against the port the connection actually arrived on.
+
+- **Secrets are redacted at any depth, under compound names.** Argument
+  keys were redacted only when the whole key matched a fixed list, and
+  the hook checked only the top level. A key whose name contains
+  password, passwd, secret, token, api key, authorization, credential,
+  private key, access key or session key is now redacted wherever it
+  sits, in the hook and in the recorder. The match is by substring, so names such as
+  `max_tokens` are redacted too. The input hash is computed over the
+  redacted arguments, so a call carrying such a key hashes differently
+  from 0.22.0 for the same arguments.
+
+- **Spooled hook events are signed, and unsigned ones are set aside.**
+  Hooks sign each row they write to the hook spool with the same key the
+  recorder checks (`AGENTMETRY_API_KEY`, else the install's ingest
+  token, else its full token), and the recorder replays only rows with a
+  valid signature, so a local user who can write the spool directory
+  cannot add events to the trail through it. A row without a valid
+  signature is moved to `hook-spool.rejected.jsonl` rather than replayed
+  or deleted, and `agentmetry doctor` reports the file. Hooks running a
+  runtime older than this release write unsigned rows, so events spooled
+  during an upgrade land there: upgrade the hooks and the recorder
+  together.
+
+- **Tool-policy deny rules see every string a call carries.** A deny or
+  ask rule now matches when any command, nested command, patch or path
+  in the call matches it, so an extra argument cannot stand in front of
+  the real one, and a deny rule that inspects the command blocks a call
+  that carries no string at all. Allow rules are still judged on the
+  call's primary string, so an extra argument cannot satisfy one. The
+  policy also reads `target_file` and `filePath` as paths, as the hook
+  already did, so a config write under either key is caught and an
+  ordinary write is not denied. A manifest rule with no `id` or no
+  `tools` is skipped with a warning instead of loading as a rule that
+  can never match.
+
+- **Client claims are checked before they are recorded.** An ingested
+  `operator.source` outside the known values is recorded as a plain
+  client claim, so a crafted string can no longer choose the provenance
+  label. A client `input_hash` that is not 64 hex characters is
+  recomputed from the arguments instead of being stored as sent.
+
+- **Client-chosen ids no longer grow memory without bound.** Pending
+  approval tracking keeps at most 4096 correlation ids and evicts the
+  oldest, and per-session quota keys are cut to 128 characters.
+
+- **Smaller hardening.** Terminal control sequences are stripped from
+  MCP config and server text in `doctor` and MCP output and from error
+  text the MCP proxy records. Line breaks and tabs in that text become a
+  single space, so a server name or version carrying a newline can no
+  longer print a line of its own, such as a forged config digest.
+  Restricted-tool names fold dots and
+  whitespace as well as case, `_` and `-`. The ingest token's temporary
+  file is made owner-only before it is renamed into place (outside
+  Windows), and a failure to restrict the token's permissions is logged
+  rather than ignored. The demo dashboard binds 127.0.0.1 explicitly.
+
 ## [0.22.0] - 2026-11-30
+
+Ruleset fingerprint: `12f089ec97f280a5`, changed from 0.21.0.
 
 ### Added
 
@@ -25,6 +272,8 @@ separately (currently `1.3.0`) and changes additively.
 
 
 ## [0.21.0] - 2026-11-30
+
+Ruleset fingerprint: `2cd630aceccbf473`, changed from 0.20.0.
 
 ### Added
 
@@ -47,6 +296,8 @@ separately (currently `1.3.0`) and changes additively.
 
 ## [0.20.0] - 2026-11-29
 
+Ruleset fingerprint: `e20cd33348cdd990`, changed from 0.19.0.
+
 ### Added
 
 - **CI/CD pipeline file writes are labelled.** A write that targets a CI/CD
@@ -65,6 +316,8 @@ separately (currently `1.3.0`) and changes additively.
   still zero misses and zero false positives.
 
 ## [0.19.0] - 2026-11-28
+
+Ruleset fingerprint: `f5f49c666fb3a208`, unchanged from 0.18.2.
 
 ### Added
 
@@ -103,6 +356,8 @@ separately (currently `1.3.0`) and changes additively.
 
 ## [0.18.2] - 2026-11-28
 
+Ruleset fingerprint: `f5f49c666fb3a208`, changed from 0.18.1.
+
 ### Added
 
 - **Skill scanning includes script files.** `agentmetry scan` inspects
@@ -120,6 +375,8 @@ separately (currently `1.3.0`) and changes additively.
   finding. The alert describes the name match and leaves file identity unverified.
 
 ## [0.18.1] - 2026-11-28
+
+Ruleset fingerprint: `a941ac92a9b69d25`, changed from 0.18.0.
 
 This release updates the recorder for [Agentmetry Guard v0.3.0](https://github.com/blitzcrieg1/agentmetry-guard/releases/tag/v0.3.0)
 and corrects Claude Code approval evidence. The canonical schema remains 1.2.0.
@@ -152,6 +409,8 @@ Thanks to [Philip](https://github.com/zedoraps) for the Claude Code fixes (#513,
 - **Subagents started in current Claude Code are counted again.** Claude Code renamed the tool that starts a subagent from `Task` to `Agent`. Agentmetry only recognized `Task`, so it recorded no subagent starts, and the `subagent-swarm-burst` rule could not fire. Both names count now.
 
 ## [0.18.0] - 2026-11-27
+
+Ruleset fingerprint: `0aa5fff7ca9e474d`, changed from 0.17.0.
 
 Child-process egress visibility: the new agentmetry-guard sidecar
 (github.com/blitzcrieg1/agentmetry-guard, experimental, zero-dependency Rust)
@@ -194,6 +453,8 @@ expected firings, 0 missed / 0 false positives; 3052 tests; Sigma pack 30 rules.
 
 ## [0.17.0] - 2026-11-26
 
+Ruleset fingerprint: `0fe872d176eddd56`, unchanged from 0.16.0.
+
 Second community release in two days: five more provider key DLP rules and the
 opt-in canary honeytoken command, both from bounty contributors. Benchmark:
 107 cases, 0 missed, 0 false positives; 3013 tests.
@@ -211,6 +472,8 @@ opt-in canary honeytoken command, both from bounty contributors. Benchmark:
   near-miss test that must stay silent (#488, #489).
 
 ## [0.16.0] - 2026-11-26
+
+Ruleset fingerprint: `0fe872d176eddd56`, changed from 0.15.0.
 
 This release raises repeated tool denials to high severity in the bundled
 policy and updates data loss prevention (DLP) rules for OpenAI and Google
@@ -250,6 +513,8 @@ misses and zero false positives.
 
 ## [0.15.0] - 2026-11-25
 
+Ruleset fingerprint: `b8902cf12243cc36`, changed from 0.14.0.
+
 This community release includes six merged pull requests credited to three
 external contributors. The detection corpus grew from 90 to 104 cases, with
 zero misses and zero false positives (15 rules covered, 55 expected firings,
@@ -286,6 +551,8 @@ zero misses and zero false positives (15 rules covered, 55 expected firings,
   that stay silent (#433, #470).
 
 ## [0.14.0] - 2026-11-24
+
+Ruleset fingerprint: `01e0a0c3339f6d80`, unchanged from 0.13.0.
 
 This release opens GitHub Sponsors, documents the Hugging Face URL-form
 behavior from the Show and Tell thread, and tightens session tree and AGT
@@ -327,7 +594,7 @@ adapter evidence.
 - CI tolerates an upstream scorecard-action ghcr.io outage instead of
   failing unrelated PRs (#453).
 
-## [0.13.0]
+## [0.13.0] - 2026-11-18
 
 This release improves how detection rules use successful tool outcomes and
 adds offline preflight checks for repositories and Python wheels.

@@ -1,4 +1,4 @@
-# Agentmetry event schema (v1.3.0)
+# Agentmetry event schema (v1.4.0)
 
 Canonical JSON events for IDE hook capture and MCP audit. The orchestrator writes these to:
 
@@ -506,13 +506,25 @@ agentmetry export --evidence ...  # Batch compliance pack (separate format)
 
 Two integrations outside this repository read the canonical event. The fields each one reads are listed here, so a change that would break one is visible before it ships.
 
-**AiSOC.** AiSOC's bundled `agentmetry` template reads these canonical fields: `action.type`, `action.outcome`, `agent.name`, `actor.id`, `host_id`, `source.app`, `event_id`, `correlation_id`, `timestamp_utc`, `model.id`, `model.provider`, `tool.name`, `tool.qualified`, `tool.input_hash`, `tool.command`, `tool.mitre.technique_id`, `tool.atlas.technique_id`, `dlp.rule_id`, `detection.severity`, `detection.title`, `detection.summary`, `detection.rule_id`, `detection.technique_ids`, `detection.atlas.technique_id`. The schema changes additively, so none of these is renamed or moved within 1.x. A change that would touch one is announced in [AiSOC Discussion #1577](https://github.com/beenuar/AiSOC/discussions/1577) before it ships. The template reads the record as `canonical` posts it, so keep `AGENTMETRY_AUDIT_WEBHOOK_FORMAT` at its default: the `batch` and `cloudevents` envelopes are not unwrapped. The path was run live on 2026-11-02, from Agentmetry 0.10.4 on PyPI into a local AiSOC v21 stack: every event was accepted, both detections became critical alerts with their technique ids, routine tool calls raised no alert, and the agents appeared in AiSOC's AI estate.
+**AiSOC.** AiSOC's bundled `agentmetry` template reads these 53 canonical fields. It shipped with the first 24 in [beenuar/AiSOC#1580](https://github.com/beenuar/AiSOC/pull/1580), and [beenuar/AiSOC#1826](https://github.com/beenuar/AiSOC/pull/1826) added the account, supporting-event, heartbeat and MCP schema fields on 2026-11-11.
+
+- Routing, identity and time: `action.type`, `action.outcome`, `agent.name`, `actor.id`, `host_id`, `source.app`, `source.adapter`, `initiator.operator_source`, `event_id`, `correlation_id`, `timestamp_utc`, `schema_version`, `model.id`, `model.provider`
+- Tool calls: `tool.name`, `tool.qualified`, `tool.input_hash`, `tool.command`, `tool.mitre.technique_id`, `tool.atlas.technique_id`, `dlp.rule_id`
+- Detections: `detection.severity`, `detection.title`, `detection.summary`, `detection.rule_id`, `detection.technique_ids`, `detection.atlas.technique_id`, `detection.event_ids`, `detection.first_seen_utc`, `detection.last_seen_utc`
+- Reported account: `account.domain`, `account.source`, `account.organization_id`
+- Heartbeat: `heartbeat.interval_seconds`, `heartbeat.hooks`, `heartbeat.hook_profile`, `heartbeat.hooks_uncovered`, `heartbeat.hooks_unverified`, `heartbeat.hooks_silent`, `heartbeat.spool_depth`, `heartbeat.mcp_config_digest`, `heartbeat.mcp_schema_digest`, `heartbeat.mcp_schema_servers`
+- MCP schema: `mcp_schema.server_id`, `mcp_schema.server_version`, `mcp_schema.status`, `mcp_schema.fingerprint`, `mcp_schema.tool_count`, `mcp_schema.list_changed`, `mcp_schema.tools_changed`, `mcp_schema.tools_added`, `mcp_schema.tools_removed`, `mcp_schema.unverified_baseline`
+
+The schema changes additively, so none of these is renamed or moved within 1.x. A change that would touch one is announced in [AiSOC Discussion #1577](https://github.com/beenuar/AiSOC/discussions/1577) before it ships. The template reads the record as `canonical` posts it, so keep `AGENTMETRY_AUDIT_WEBHOOK_FORMAT` at its default: the `batch` and `cloudevents` envelopes are not unwrapped. The path was run live on 2026-11-02, from Agentmetry 0.10.4 on PyPI into a local AiSOC v21 stack: every event was accepted, both detections became critical alerts with their technique ids, routine tool calls raised no alert, and the agents appeared in AiSOC's AI estate.
 
 **Tenzir.** The `agentmetry` package in the Tenzir Library ([tenzir/library#211](https://github.com/tenzir/library/pull/211)) maps events to OCSF 1.9.0. It reads these canonical fields: `event_id`, `schema_version`, `timestamp_utc`, `correlation_id`, `host_id`, `fleet_id`, `source.adapter`, `action.type`, `action.outcome`, `action.reason`, `actor.id`, `actor.type`, `agent.name`, `initiator.operator_id`, `tool.name`, `tool.server`, `tool.command`, `gated_action.tool`, `gated_action.server`, `gated_action.input_hash`, `tool_policy.rule_id`, `detection.rule_id`, `detection.severity`, `detection.title`, `detection.summary`, `detection.correlation_id`, `detection.tactic_ids`, `detection.technique_ids`, `detection.event_ids`, `detection.first_seen_utc`, `detection.last_seen_utc`, `mcp_schema.status`, `mcp_schema.server_id`, `mcp_schema.server_version`. The same rule holds: none of these is renamed or moved within 1.x, and a change that would touch one ships with a matching update to the package, which this project committed to maintain in #211. Everything else on the event, including `tool.mitre`, `tool.atlas`, `tool.input_hash` and `dlp`, reaches the OCSF event under `unmapped`.
 
-The optional `account` block is not currently part of either outside
-integration's promoted field promise. AiSOC and Tenzir consumers should treat
-it as an additive canonical field until their own packages explicitly map it.
+The optional `account` block is partly inside that promise. AiSOC maps
+`account.domain`, `account.source` and `account.organization_id`, so those
+three are not renamed or moved within 1.x. The rest of the block, including the
+full email and the opaque account and user ids, is mapped by neither
+integration: AiSOC leaves them out on purpose, and Tenzir carries the whole
+block under `unmapped`.
 
 It also reads a trail line as written, unwrapping `{"trail": {"v", "seq", "prev_sha256", "record_sha256"}, "event": {...}}` and keeping `trail.seq`, so that layout is part of the same promise. [anchoring.md](./anchoring.md) covers how the chain fields are computed. For file tools it looks for a path under `tool.arguments.file_path`, `tool.arguments.path` or `tool.arguments.target_file`. Those keys are named by each agent, not by Agentmetry, so they are outside the promise, and they are present only when full-argument capture is on. Its tests pass on recorded events. The webhook path was run on 2026-11-14, from Agentmetry 0.12.0 on PyPI with the default `canonical` format into `accept_http` and package v0.1.0 on Tenzir 6.22.0: every event the recorder wrote arrived and mapped to OCSF, detections as Detection Findings with their tool calls as evidence, and a Claude Code tool-use ID as `process.uid`. The sessions were replayed into the recorder rather than produced by a live agent. On Windows, check the library out with LF line endings: with CRLF, Tenzir fails to parse the package's operator files.
 
@@ -534,3 +546,19 @@ It does **not** see unmanaged ChatGPT, Cursor with hooks disabled, or browser co
 Agentmetry-native events use `agent.name: "agentmetry"` and omit `source` (implicit Tier A).
 
 `source.app` is one of the allowlisted agents (`KNOWN_EXTERNAL_APPS` in `core/audit/external.py`), or `unknown`. An unlisted name is recorded as `unknown`, with the name the client claimed in `source.claimed_app`, reduced to at most 64 characters of `a-z 0-9 _ . -` (additive; schema stays 1.2.0). Through 0.9.5 an unlisted name was recorded as `cursor`. A missing `source_app` still records as `cursor`, because hooks that predate the field post without it.
+
+
+## Optional file-digest reader metadata (1.4.0)
+
+This additive version documents three optional fields: `tool.file_digest` and
+`net.file_digest` are SHA-256 strings of exactly 64 hexadecimal characters;
+`tool.digests` is a list of those strings. They describe file content identity,
+never the arguments hashed into `tool.input_hash`. All existing event fields
+and required-field contracts remain unchanged. Older events remain readable.
+
+The Phase 1 entity reader consumes these fields only when already present in
+canonical JSONL. Current hooks and the external ingest producer do not stamp or
+transport these fields. No file contents are read or captured by this change,
+and the new rule fires on nothing in today's trails until a producer stamps a
+digest. See [entity correlation](detection-rules.md#experimental-entity-correlation-phase-1-539)
+for validation, scope and effective retention.

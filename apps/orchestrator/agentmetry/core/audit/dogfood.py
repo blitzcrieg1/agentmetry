@@ -66,6 +66,7 @@ _RULESET_SOURCES = (
     "core/audit/detection/traits.py",
     "core/audit/detection/engine.py",
     "core/audit/mitre.py",
+    "core/audit/entity_index.py",
 )
 
 

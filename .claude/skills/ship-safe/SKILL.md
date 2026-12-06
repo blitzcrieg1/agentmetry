@@ -11,20 +11,24 @@ failure here that costs four weeks instead of four minutes.
 ## 1. Did this touch a frozen file?
 
 ```bash
-git diff --name-only master... | grep -E "detection/(rules|traits|engine)\.py|audit/mitre\.py|policies/detection/manifest\.yaml"
+git diff --name-only master... | grep -E "detection/(rules|traits|engine)\.py|audit/mitre\.py|audit/entity_index\.py|policies/detection/manifest\.yaml"
 ```
 
 Any output means **stop and tell the user**. Those files are hashed into the
-ruleset fingerprint; changing one restarts the dogfood clock, which is at 2 of 4
-with an earliest close of 2026-09-04. The freeze lifts 2026-09-05.
+ruleset fingerprint; changing one restarts the dogfood clock. Whether a freeze
+is in force, and where the clock stands, is in `CLAUDE.md` and in what
+`agentmetry dogfood` prints. This file used to carry its own dates and count,
+and they went stale.
 
 Confirm the fingerprint independently, because a file can be touched without the
 grep catching a rename:
 
 ```bash
 cd apps/orchestrator && .venv/Scripts/python.exe -c "from agentmetry.core.audit.dogfood import ruleset_fingerprint; print(ruleset_fingerprint()[:16])"
-# expect ecccbe61f732071d
 ```
+
+Compare it with the value `CLAUDE.md` gives, which is the one place that number
+is written down, and with the newest entry in `CHANGELOG.md`.
 
 ## 2. Tests, lint, benchmark
 
