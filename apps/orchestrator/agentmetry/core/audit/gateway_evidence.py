@@ -36,7 +36,7 @@ def normalize_gateway_receipt(raw: object) -> dict[str, str]:
     status = raw.get("status")
     if (
         not _printable_id(run_id)
-        or status not in _RECEIPT_STATUSES
+        or not isinstance(status, str)\n        or status not in _RECEIPT_STATUSES
         or raw.get("provenance") != "gateway_reported"
     ):
         return {}
@@ -58,7 +58,7 @@ def normalize_downstream_execution(raw: object) -> dict[str, str]:
         return {}
     execution_id = raw.get("id")
     status = raw.get("status")
-    if not _printable_id(execution_id) or status not in _EXECUTION_STATUSES:
+    if not _printable_id(execution_id) or not isinstance(status, str)\n        or status not in _EXECUTION_STATUSES:
         return {}
     if status == "unknown":
         if raw.get("provenance") != "unknown":
