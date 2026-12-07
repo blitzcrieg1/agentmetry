@@ -5,7 +5,7 @@ All notable changes to Agentmetry are recorded here. The format follows
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) once out of
 alpha. While in **public alpha**, minor versions may carry breaking changes to
 APIs and integration surfaces. The canonical event schema is versioned
-separately (currently `1.4.0`) and changes additively.
+separately (currently `1.5.0`) and changes additively.
 
 Each release states its ruleset fingerprint, the hash `agentmetry dogfood` uses
 to tell whether two weeks measured the same rules. The lines for 0.14.0 to
@@ -14,6 +14,8 @@ to tell whether two weeks measured the same rules. The lines for 0.14.0 to
 ## [Unreleased]
 
 ### Added
+
+- **Gateway retry evidence (#527).** Optional per-attempt `tool.receipt` records only bounded gateway-reported run IDs and allowlisted statuses; it is never treated as proof of downstream execution. Independent `tool_execution` events carry their own execution ID/key and explicit unknown state. Synthetic Trace A/B/C fixtures and validation tests cover deduplicated retry, re-execution and both-responses-lost. Adapter-side receipt capture remains out of scope.
 
 - Reader-only entity correlation for #539. An additive canonical schema 1.4.0
   documents optional file-digest metadata. A local SQLite entity index derives
