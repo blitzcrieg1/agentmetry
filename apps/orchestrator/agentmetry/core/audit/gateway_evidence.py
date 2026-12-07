@@ -13,6 +13,8 @@ from datetime import datetime, timezone
 from typing import Any
 
 from agentmetry.core.audit.canonical import SCHEMA_VERSION
+from agentmetry.core.audit.identity import identity_fields
+from agentmetry.core.audit.run_context import actor_from_initiator, build_initiator, operator_from_payload
 
 MAX_RECEIPT_ID = 256
 _RECEIPT_STATUSES = frozenset({"succeeded", "reused_existing_run", "failed"})
@@ -89,19 +91,26 @@ def build_downstream_execution_event(payload: dict[str, Any]) -> dict[str, Any] 
     if not execution:
         return None
     source_app = payload.get("source_app")
-    if not isinstance(source_app, str) or not source_app or len(source_app) > 64:
+    if not isinstance(source_app, str) or not re.fullmatch(r"[a-z0-9_.-]{1,64}", source_app):
         source_app = "unknown"
     status = execution["status"]
     outcome = {"succeeded": "success", "failed": "error", "unknown": "unknown"}[status]
     timestamp = payload.get("timestamp_utc")
     if not isinstance(timestamp, str) or not timestamp:
         timestamp = datetime.now(timezone.utc).isoformat()
+    operator = operator_from_payload(payload)
+    initiator = build_initiator(str(payload.get("triggered_by") or "manual"), operator)
     return {
         "schema_version": SCHEMA_VERSION,
         "event_id": str(uuid.uuid4()),
         "session_id": str(payload.get("session_id") or ""),
         "correlation_id": str(payload.get("correlation_id") or ""),
         "timestamp_utc": timestamp,
+        **identity_fields(),
+        "initiator": initiator,
+        "actor": actor_from_initiator(initiator),
+        "agent": {"name": source_app, "skill_id": ""},
+        "model": {"id": source_app, "provider": source_app},
         "source_topic": f"external/{source_app}/tool_execution",
         "source": {"tier": "external", "app": source_app, "adapter": "execution_observer"},
         "action": {"type": "tool_execution", "outcome": outcome, "reason": ""},
