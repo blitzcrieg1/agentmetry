@@ -61,6 +61,24 @@ def test_external_attempt_keeps_optional_receipt_without_changing_legacy_shape()
     assert "receipt" not in legacy["tool"]
 
 
+def test_external_ingest_routes_tool_execution_as_independent_event():
+    event = build_external_canonical({
+        "event_type": "tool_execution", "source_app": "runner",
+        "correlation_id": "same-session",
+        "execution": {
+            "id": "exec-ingest", "key": "f" * 64, "status": "succeeded",
+            "provenance": "downstream_observed",
+        },
+    })
+    assert event["action"]["type"] == "tool_execution"
+    assert event["execution"]["id"] == "exec-ingest"
+
+
+def test_invalid_tool_execution_is_not_misclassified_as_a_tool_call():
+    with pytest.raises(ValueError, match="invalid downstream execution"):
+        build_external_canonical({"event_type": "tool_execution", "execution": {}})
+
+
 def test_downstream_execution_requires_its_own_id_and_opaque_key():
     execution = normalize_downstream_execution({
         "id": "exec-1", "key": "b" * 64, "status": "succeeded",
