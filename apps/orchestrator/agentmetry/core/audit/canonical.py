@@ -23,9 +23,6 @@ from agentmetry.core.bus.events import (
     TOOL_DENIED,
 )
 #: Canonical event schema version.
-#: 1.4.0 documents optional tool.file_digest, tool.digests and net.file_digest
-#: reader metadata. No producer captures file contents or adds digests.
-#:
 #: 1.5.0 adds optional per-attempt gateway receipts and first-class downstream execution observations.
 #: 1.4.0 documents optional tool.file_digest, tool.digests and net.file_digest reader metadata.
 #: 1.2.0 adds an optional `atlas` block on detection events. 1.3.0 adds an
