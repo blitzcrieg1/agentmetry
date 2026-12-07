@@ -26,7 +26,9 @@ from agentmetry.core.bus.events import (
 #: 1.4.0 documents optional tool.file_digest, tool.digests and net.file_digest
 #: reader metadata. No producer captures file contents or adds digests.
 #:
-#: 1.5.0 adds optional per-attempt gateway receipts and first-class downstream execution observations.\n#: 1.4.0 documents optional tool.file_digest, tool.digests and net.file_digest reader metadata.\n#: 1.2.0 adds an optional `atlas` block on detection events. 1.3.0 adds an
+#: 1.5.0 adds optional per-attempt gateway receipts and first-class downstream execution observations.
+#: 1.4.0 documents optional tool.file_digest, tool.digests and net.file_digest reader metadata.
+#: 1.2.0 adds an optional `atlas` block on detection events. 1.3.0 adds an
 #: optional `workspace_sha256` (SHA-256 of the session's workspace path, so
 #: preflight reports can be correlated without the path itself being stored).
 #: Both additive only: no field moved, no field changed meaning, and nothing
