@@ -9,6 +9,7 @@ from typing import Any, Literal
 
 from agentmetry.core.audit.canonical import SCHEMA_VERSION
 from agentmetry.core.audit.invocation import normalize_claude_tool_metadata
+from agentmetry.core.audit.gateway_evidence import normalize_gateway_receipt
 from agentmetry.core.account import account_from_claim
 from agentmetry.core.audit.identity import identity_fields
 from agentmetry.core.audit.hashing import arguments_fingerprint
@@ -319,6 +320,12 @@ def build_external_canonical(payload: dict[str, Any]) -> dict[str, Any]:
         from agentmetry.core.audit.atlas import attach_atlas
 
         attach_atlas(event["tool"])
+
+    # Gateway receipts are optional per-attempt metadata. They report what the
+    # gateway said; they are never evidence that downstream execution occurred.
+    receipt = normalize_gateway_receipt(tool_block.get("receipt"))
+    if receipt and isinstance(event.get("tool"), dict):
+        event["tool"]["receipt"] = receipt
 
     gated = payload.get("gated_action")
     if isinstance(gated, dict) and gated.get("tool"):
