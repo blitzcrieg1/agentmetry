@@ -142,10 +142,17 @@ def _guard_destination(raw: Any, outcome: str) -> tuple[str, dict[str, Any]]:
 
 
 def build_external_canonical(payload: dict[str, Any]) -> dict[str, Any]:
-    """Normalize an adapter payload into canonical v1.1 JSON."""
+    """Normalize an adapter payload into the current canonical event schema."""
     source_app, claimed_app = _resolve_source_app(payload.get("source_app"))
 
     event_type = str(payload.get("event_type") or "tool_called")
+    if event_type == "tool_execution":
+        from agentmetry.core.audit.gateway_evidence import build_downstream_execution_event
+
+        execution_event = build_downstream_execution_event(payload)
+        if execution_event is None:
+            raise ValueError("invalid downstream execution observation")
+        return execution_event
     if event_type == "hook_remediation":
         payload = {k: v for k, v in payload.items() if k in _REMEDIATION_FIELDS}
     action_type, default_outcome = _ACTION_MAP.get(event_type, ("tool_called", "success"))
