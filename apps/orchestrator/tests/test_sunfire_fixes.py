@@ -40,11 +40,14 @@ def test_parse_file_rejects_unsigned_rows_when_verifying(tmp_path, monkeypatch):
 
     key = b"k" * 32
     monkeypatch.setattr(api_token, "signing_key", lambda: key)
-    signed = {"spooled_at": "2026-12-01T00:00:00+00:00", "payload": {"a": 1}}
+    # Stamped now, not on a fixed date: rows older than the spool's 7-day
+    # expiry come back as expired, so a fixed 2026-12-01 failed from 12-08.
+    now = datetime.now(timezone.utc).isoformat()
+    signed = {"spooled_at": now, "payload": {"a": 1}}
     signed["sig"] = spool.sign_spool_row(signed, key)
     path = tmp_path / "hook-spool.jsonl"
     path.write_text(
-        json.dumps(signed) + "\n" + json.dumps({"spooled_at": "2026-12-01T00:00:00+00:00", "payload": {"a": 2}}) + "\n",
+        json.dumps(signed) + "\n" + json.dumps({"spooled_at": now, "payload": {"a": 2}}) + "\n",
         encoding="utf-8",
     )
     payloads, expired, rejected, corrupt = spool._parse_file(path, verify=True)
