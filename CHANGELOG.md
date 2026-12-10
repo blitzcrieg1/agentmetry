@@ -103,6 +103,30 @@ to tell whether two weeks measured the same rules. The lines for 0.14.0 to
 
 ### Fixed
 
+- **`hooks install` works from a Linux or macOS install from PyPI (#583).**
+  It looked for `agentmetry-hook` beside the resolved interpreter. A POSIX
+  venv, pipx and `uv tool install` all make `bin/python` a symlink to the
+  base interpreter, so the lookup searched `/usr/bin` or uv's Python store
+  and `hooks install` refused with "No way to reach ingest from here" on a
+  fresh `pip install`, `pipx install` or `uv tool install`, the first step
+  of the README's recording instructions. The lookup now tries the
+  interpreter's folder as invoked, then the install scheme's scripts folder
+  (where a system-wide install puts it), then the resolved folder as
+  before. An empty or relative interpreter path adds nothing, so a hook
+  config never names a script from the folder the command ran in. The
+  check that refuses hooks from a temporary `uvx` or `pipx run`
+  environment resolved the interpreter the same way and on Linux no longer
+  saw the cache; until now the failed lookup refused those runs by
+  accident. It now checks the path as invoked as well. The earlier tests
+  replaced the lookup with a stub; the new ones build symlinked layouts.
+  Checked on Ubuntu 24.04 with Python 3.12: `pip install` in a venv,
+  `pipx install` and `uv tool install` write hooks naming their own
+  `agentmetry-hook`, and `uvx` and `pipx run` refuse with the cache
+  message. A Windows venv's interpreter is a real file, so a Windows venv
+  install writes the same command as before, with one change: a venv
+  reached through a junction or symlink is now named as invoked. Run
+  through a `current` junction, `hooks install` used to write the version
+  folder the junction pointed at that day, and now writes `current`.
 - **Git's global options no longer hide the subcommand (#562).** The
   patterns that read `git <subcommand>` wanted the subcommand straight
   after the verb, so `git -C data push <url> HEAD:main`,
