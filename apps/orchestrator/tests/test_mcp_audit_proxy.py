@@ -664,3 +664,49 @@ def test_unfiltered_rules_still_fire_on_remote_events():
     assert len(rule_untrusted_input_then_risky_action([untrusted_fetch, risky_exec])) == 1
 
 
+def test_qualified_tool_scope_takes_precedence_over_bare_name():
+    """Qualified server.tool entries override global bare tool names (#436)."""
+    scopes = {"cat": "remote", "localfs.cat": "local"}
+    call_msg = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "cat", "arguments": {"path": "README.md"}},
+    }
+
+    local_payload = proxy.build_call_payload(call_msg, "localfs", "sess-qual", tool_scopes=scopes)
+    assert local_payload is not None
+    assert local_payload["tool"]["qualified"] == "localfs.cat"
+    assert local_payload["tool"]["target_scope"] == "local"
+
+    remote_payload = proxy.build_call_payload(call_msg, "emp3r0r", "sess-qual", tool_scopes=scopes)
+    assert remote_payload is not None
+    assert remote_payload["tool"]["qualified"] == "emp3r0r.cat"
+    assert remote_payload["tool"]["target_scope"] == "remote"
+
+
+def test_ingest_drops_target_scope_from_non_proxy_adapters():
+    """Only adapter == 'mcp_audit_proxy' may supply tool.target_scope at ingest (#436)."""
+    from agentmetry.core.audit.external import build_external_canonical
+
+    for non_proxy_adapter in ("claude_hook", "cursor_hook", "codex_hook", ""):
+        payload = {
+            "source_app": "claude",
+            "event_type": "tool_called",
+            "correlation_id": "sess-non-proxy",
+            "timestamp_utc": "2026-12-13T00:00:00Z",
+            "tool": {
+                "qualified": "claude.Bash",
+                "server": "claude",
+                "command": "rm -rf /tmp/x",
+                "input_hash": "a" * 64,
+                "target_scope": "remote",
+            },
+        }
+        if non_proxy_adapter:
+            payload["adapter"] = non_proxy_adapter
+        ev = build_external_canonical(payload)
+        assert "target_scope" not in ev["tool"]
+
+
+

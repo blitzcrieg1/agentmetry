@@ -273,7 +273,11 @@ def build_external_canonical(payload: dict[str, Any]) -> dict[str, Any]:
         if isinstance(tool_arguments, dict):
             event["tool"]["arguments"] = scrub_arg_values(tool_arguments)
         raw_scope = tool_block.get("target_scope")
-        if isinstance(raw_scope, str) and raw_scope.strip():
+        if (
+            adapter == "mcp_audit_proxy"
+            and isinstance(raw_scope, str)
+            and raw_scope.strip()
+        ):
             scope = raw_scope.strip().lower()
             event["tool"]["target_scope"] = (
                 scope if scope in VALID_TARGET_SCOPES else "unknown"

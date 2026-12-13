@@ -254,10 +254,10 @@ def build_call_payload(
     # Operator-configured target scope per tool (local, remote, unknown)
     target_scope = "unknown"
     if tool_scopes:
-        if tool_name in tool_scopes:
-            target_scope = tool_scopes[tool_name]
-        elif qualified in tool_scopes:
+        if qualified in tool_scopes:
             target_scope = tool_scopes[qualified]
+        elif tool_name in tool_scopes:
+            target_scope = tool_scopes[tool_name]
     if target_scope not in VALID_TARGET_SCOPES:
         target_scope = "unknown"
 

@@ -15,6 +15,27 @@ to tell whether two weeks measured the same rules. The lines for 0.14.0 to
 
 ### Added
 
+- **Operator-configured MCP tool target scope (#436).** `agentmetry mcp-proxy`
+  accepts `--scope`/`--tool-scope` and `AGENTMETRY_MCP_TOOL_SCOPES` mapping
+  qualified (`server.tool`) or bare tool names to `local`, `remote`, or
+  `unknown` (defaulting unconfigured or invalid values to `unknown` with a
+  warning, with qualified names taking precedence over bare names) and stamps
+  the additive `tool.target_scope` field on `tools/call` payloads. External
+  ingest retains `tool.target_scope` only when `adapter == "mcp_audit_proxy"`.
+  Remote-scoped calls keep their ATT&CK and ATLAS labels in the trail, while ten
+  host-activity rules consult `acts_on_recording_host`: six host-claim rules
+  (`discovery-then-collect`, `destructive-delete-burst`,
+  `script-write-then-execute`, `remote-staging-then-execute`,
+  `decode-pipe-to-shell`, and `encoded-command-download`) filter their event
+  stream, and four credential-chain rules (`credential-exfil`,
+  `credential-read-then-egress`, `credential-read-then-cloud-api`, and
+  `dotfile-read-then-git-push`) gate only the credential-read half so a local
+  secret read followed by a remote send still fires. Twenty paired corpus cases
+  bring the bundled benchmark to 177 cases (88 attack, 89 benign) and 91
+  expected firings with zero misses and zero false positives. Adding
+  `core/audit/target_scope.py` to `_RULESET_SOURCES` moves the dogfood ruleset
+  fingerprint.
+
 - Reader-only entity correlation for #539. An additive canonical schema 1.4.0
   documents optional file-digest metadata. A local SQLite entity index derives
   allowlisted identifiers and durable observations from the existing JSONL
@@ -103,6 +124,30 @@ to tell whether two weeks measured the same rules. The lines for 0.14.0 to
 
 ### Fixed
 
+- **`hooks install` works from a Linux or macOS install from PyPI (#583).**
+  It looked for `agentmetry-hook` beside the resolved interpreter. A POSIX
+  venv, pipx and `uv tool install` all make `bin/python` a symlink to the
+  base interpreter, so the lookup searched `/usr/bin` or uv's Python store
+  and `hooks install` refused with "No way to reach ingest from here" on a
+  fresh `pip install`, `pipx install` or `uv tool install`, the first step
+  of the README's recording instructions. The lookup now tries the
+  interpreter's folder as invoked, then the install scheme's scripts folder
+  (where a system-wide install puts it), then the resolved folder as
+  before. An empty or relative interpreter path adds nothing, so a hook
+  config never names a script from the folder the command ran in. The
+  check that refuses hooks from a temporary `uvx` or `pipx run`
+  environment resolved the interpreter the same way and on Linux no longer
+  saw the cache; until now the failed lookup refused those runs by
+  accident. It now checks the path as invoked as well. The earlier tests
+  replaced the lookup with a stub; the new ones build symlinked layouts.
+  Checked on Ubuntu 24.04 with Python 3.12: `pip install` in a venv,
+  `pipx install` and `uv tool install` write hooks naming their own
+  `agentmetry-hook`, and `uvx` and `pipx run` refuse with the cache
+  message. A Windows venv's interpreter is a real file, so a Windows venv
+  install writes the same command as before, with one change: a venv
+  reached through a junction or symlink is now named as invoked. Run
+  through a `current` junction, `hooks install` used to write the version
+  folder the junction pointed at that day, and now writes `current`.
 - **Git's global options no longer hide the subcommand (#562).** The
   patterns that read `git <subcommand>` wanted the subcommand straight
   after the verb, so `git -C data push <url> HEAD:main`,

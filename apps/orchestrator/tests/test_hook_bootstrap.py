@@ -405,3 +405,128 @@ def test_hooks_status_still_works_from_a_cache(monkeypatch):
 
     monkeypatch.setattr(_hb, "ephemeral_environment", lambda *_a, **_k: "cache")
     assert main(["hooks", "status"]) in (0, 1, 2)
+
+
+# --- the console script beside a symlinked interpreter (#583) ------------------
+# A POSIX venv, pipx and `uv tool install` make `bin/python` a symlink to the base
+# interpreter. `_console_script` used to look beside the resolved interpreter, so
+# on Linux it searched /usr/bin, found nothing, and `hooks install` refused on
+# every install from PyPI. Every test above stubs `_console_script`, which is
+# why CI never saw it. These build the real layout instead.
+
+
+def _symlink_or_skip(link: Path, target: Path) -> None:
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        link.symlink_to(target)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlink creation is unavailable")
+
+
+def _base_interpreter(tmp_path: Path) -> Path:
+    base = tmp_path / "base" / "bin" / "python3.12"
+    base.parent.mkdir(parents=True)
+    base.write_text("# stands in for the base interpreter", encoding="utf-8")
+    return base
+
+
+def _empty_scheme_scripts(monkeypatch, tmp_path: Path) -> None:
+    """Point the scheme lookup at an empty folder, so the test venv's own
+    `agentmetry-hook` cannot be the one found."""
+    empty = tmp_path / "scheme-scripts"
+    empty.mkdir()
+    monkeypatch.setattr(
+        "agentmetry.core.audit.hook_bootstrap.sysconfig.get_path", lambda *_a, **_k: str(empty)
+    )
+
+
+def test_console_script_is_found_beside_a_symlinked_venv_interpreter(tmp_path, monkeypatch):
+    base = _base_interpreter(tmp_path)
+    python = tmp_path / "venv" / "bin" / "python"
+    _symlink_or_skip(python, base)
+    hook = python.parent / "agentmetry-hook"
+    hook.write_text("# stub", encoding="utf-8")
+    monkeypatch.setattr(bootstrap_sys, "executable", str(python))
+    monkeypatch.setattr(bootstrap_sys, "frozen", False, raising=False)
+    _empty_scheme_scripts(monkeypatch, tmp_path)
+
+    # The shape of the bug: the resolved interpreter's folder has no script.
+    assert not (python.resolve().parent / "agentmetry-hook").exists()
+    assert _hb._console_script() == hook
+
+    empty = tmp_path / "no-repo"
+    empty.mkdir()
+    assert hook_target(empty) == "console"
+    command = hook_command("claude", "PreToolUse", repo_root=empty)
+    # The venv's own script, which lives as long as the venv does.
+    assert command == f'"{hook}" claude hook PreToolUse'
+
+
+def test_console_script_is_found_in_the_scheme_scripts_folder(tmp_path, monkeypatch):
+    """A system-wide pip install: `C:\\PythonXY\\Scripts` beside `C:\\PythonXY\\python.exe`,
+    or `/usr/local/bin` beside `/usr/bin/python3` on Debian."""
+    python = tmp_path / "py" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_text("# interpreter", encoding="utf-8")
+    scripts = tmp_path / "py" / "Scripts"
+    scripts.mkdir()
+    hook = scripts / "agentmetry-hook"
+    hook.write_text("# stub", encoding="utf-8")
+    monkeypatch.setattr(bootstrap_sys, "executable", str(python))
+    monkeypatch.setattr(
+        "agentmetry.core.audit.hook_bootstrap.sysconfig.get_path", lambda *_a, **_k: str(scripts)
+    )
+    assert _hb._console_script() == hook
+
+
+@pytest.mark.parametrize("exe", ["", "python"])
+def test_no_interpreter_path_never_finds_a_script_in_the_working_folder(tmp_path, monkeypatch, exe):
+    """An embedded interpreter can report an empty or bare `sys.executable`. Its
+    parent would be the working folder, and a hook config must never name an
+    `agentmetry-hook` that happened to sit where `hooks install` was run."""
+    (tmp_path / "agentmetry-hook").write_text("# planted", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(bootstrap_sys, "executable", exe)
+    _empty_scheme_scripts(monkeypatch, tmp_path)
+    assert _hb._console_script() is None
+
+
+@pytest.mark.parametrize("cache_dir", [
+    (".cache", "uv", "archive-v0", "AtPd9qJrVQza"),
+    (".cache", "pipx", "0123abcd"),
+])
+def test_a_symlinked_cache_interpreter_is_ephemeral(tmp_path, monkeypatch, cache_dir):
+    """`uvx` and `pipx run` on Linux: the cache's `bin/python` links out of the
+    cache, so only the path as invoked shows where it lives. Without this, the
+    lookup fix above would let `uvx agentmetry hooks install` write hooks into
+    uv's cache, the failure `ephemeral_environment` exists to stop."""
+    monkeypatch.delenv("UV_CACHE_DIR", raising=False)
+    base = _base_interpreter(tmp_path)
+    python = tmp_path.joinpath("home", *cache_dir, "bin", "python")
+    _symlink_or_skip(python, base)
+    # The resolved path alone says nothing about the cache: the bug's shape.
+    assert _hb.ephemeral_environment(str(python.resolve())) == ""
+    assert _hb.ephemeral_environment(str(python))
+
+
+def test_a_symlinked_uv_cache_dir_counts(tmp_path, monkeypatch):
+    base = _base_interpreter(tmp_path)
+    real = tmp_path / "disk" / "uv-cache"
+    real.mkdir(parents=True)
+    _symlink_or_skip(tmp_path / "uvc", real)
+    python = tmp_path / "uvc" / "env" / "bin" / "python"
+    _symlink_or_skip(python, base)
+    monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "uvc"))
+    assert _hb.ephemeral_environment(str(python))
+    monkeypatch.setenv("UV_CACHE_DIR", str(real))
+    assert _hb.ephemeral_environment(str(python))
+
+
+def test_a_symlinked_installed_interpreter_is_not_ephemeral(tmp_path, monkeypatch):
+    """`uv tool install` and `pipx install` venvs link to a base interpreter too,
+    and must still be allowed."""
+    monkeypatch.delenv("UV_CACHE_DIR", raising=False)
+    base = _base_interpreter(tmp_path)
+    python = tmp_path / "home" / ".local" / "share" / "uv" / "tools" / "agentmetry" / "bin" / "python"
+    _symlink_or_skip(python, base)
+    assert _hb.ephemeral_environment(str(python)) == ""
