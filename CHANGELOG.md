@@ -13,6 +13,15 @@ to tell whether two weeks measured the same rules. The lines for 0.14.0 to
 
 ## [Unreleased]
 
+### Fixed
+
+- External ingest no longer attributes an omitted initiator (or an initiator
+  without `actor_type`) to a human by default. These events now carry
+  `initiator.actor_type: unknown`; explicit actor kinds remain intact and
+  unrecognized supplied values retain the conservative `agent` fallback
+  (#575).
+
+
 ### Added
 
 - Reader-only entity correlation for #539. An additive canonical schema 1.4.0
