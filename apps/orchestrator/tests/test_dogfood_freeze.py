@@ -17,7 +17,14 @@ def test_fingerprint_is_stable_across_calls():
     assert dogfood.ruleset_fingerprint() == dogfood.ruleset_fingerprint()
 
 
-@pytest.mark.parametrize("source", ["core/audit/detection/rules.py", "core/audit/entity_index.py"])
+@pytest.mark.parametrize(
+    "source",
+    [
+        "core/audit/detection/rules.py",
+        "core/audit/entity_index.py",
+        "core/audit/target_scope.py",
+    ],
+)
 def test_fingerprint_moves_when_a_rule_source_changes(tmp_path, monkeypatch, source):
     """Whole-file hashing is blunt on purpose: it cannot miss a real change."""
     before = dogfood.ruleset_fingerprint()

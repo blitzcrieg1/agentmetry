@@ -70,6 +70,7 @@ class IngestToolBody(BaseModel):
     # both were dropped here, the third time this model has done that.
     classification: str = ""
     input_hash_alg: str = ""
+    target_scope: str | None = None
     invocation: IngestInvocationBody | None = None
     result: IngestToolResultBody | None = None
 

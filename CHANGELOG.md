@@ -15,6 +15,27 @@ to tell whether two weeks measured the same rules. The lines for 0.14.0 to
 
 ### Added
 
+- **Operator-configured MCP tool target scope (#436).** `agentmetry mcp-proxy`
+  accepts `--scope`/`--tool-scope` and `AGENTMETRY_MCP_TOOL_SCOPES` mapping
+  qualified (`server.tool`) or bare tool names to `local`, `remote`, or
+  `unknown` (defaulting unconfigured or invalid values to `unknown` with a
+  warning, with qualified names taking precedence over bare names) and stamps
+  the additive `tool.target_scope` field on `tools/call` payloads. External
+  ingest retains `tool.target_scope` only when `adapter == "mcp_audit_proxy"`.
+  Remote-scoped calls keep their ATT&CK and ATLAS labels in the trail, while ten
+  host-activity rules consult `acts_on_recording_host`: six host-claim rules
+  (`discovery-then-collect`, `destructive-delete-burst`,
+  `script-write-then-execute`, `remote-staging-then-execute`,
+  `decode-pipe-to-shell`, and `encoded-command-download`) filter their event
+  stream, and four credential-chain rules (`credential-exfil`,
+  `credential-read-then-egress`, `credential-read-then-cloud-api`, and
+  `dotfile-read-then-git-push`) gate only the credential-read half so a local
+  secret read followed by a remote send still fires. Twenty paired corpus cases
+  bring the bundled benchmark to 177 cases (88 attack, 89 benign) and 91
+  expected firings with zero misses and zero false positives. Adding
+  `core/audit/target_scope.py` to `_RULESET_SOURCES` moves the dogfood ruleset
+  fingerprint.
+
 - Reader-only entity correlation for #539. An additive canonical schema 1.4.0
   documents optional file-digest metadata. A local SQLite entity index derives
   allowlisted identifiers and durable observations from the existing JSONL
