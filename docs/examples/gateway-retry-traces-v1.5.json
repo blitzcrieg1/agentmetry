@@ -1,0 +1,37 @@
+{
+  "schema_version": "1.5.0",
+  "description": "Synthetic only. Gateway receipts and downstream execution observations are independent records.",
+  "traces": {
+    "A": {
+      "description": "Lost response, deduplicated retry: two attempts, one gateway receipt on attempt 2, one downstream execution.",
+      "attempts": [
+        {"attempt": 1, "correlation_id": "trace-A", "tool": {"input_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, "result": "unknown"},
+        {"attempt": 2, "correlation_id": "trace-A", "tool": {"input_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "receipt": {"run_id": "R1", "status": "reused_existing_run", "provenance": "gateway_reported"}}}
+      ],
+      "executions": [
+        {"event_id": "event-A1", "execution": {"id": "exec-A1", "key": "1111111111111111111111111111111111111111111111111111111111111111", "status": "succeeded", "provenance": "downstream_observed"}}
+      ]
+    },
+    "B": {
+      "description": "First execution fails; retry receives a new run ID and executes successfully.",
+      "attempts": [
+        {"attempt": 1, "correlation_id": "trace-B", "tool": {"input_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "receipt": {"run_id": "R1", "status": "failed", "provenance": "gateway_reported"}}},
+        {"attempt": 2, "correlation_id": "trace-B", "tool": {"input_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "receipt": {"run_id": "R2", "status": "succeeded", "provenance": "gateway_reported"}}}
+      ],
+      "executions": [
+        {"event_id": "event-B1", "execution": {"id": "exec-B1", "key": "2222222222222222222222222222222222222222222222222222222222222222", "status": "failed", "provenance": "downstream_observed"}},
+        {"event_id": "event-B2", "execution": {"id": "exec-B2", "key": "3333333333333333333333333333333333333333333333333333333333333333", "status": "succeeded", "provenance": "downstream_observed"}}
+      ]
+    },
+    "C": {
+      "description": "Both responses are lost; two attempts, no gateway receipts, one independently observed downstream execution without a gateway run ID.",
+      "attempts": [
+        {"attempt": 1, "correlation_id": "trace-C", "tool": {"input_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}, "result": "unknown"},
+        {"attempt": 2, "correlation_id": "trace-C", "tool": {"input_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}, "result": "unknown"}
+      ],
+      "executions": [
+        {"event_id": "event-C1", "execution": {"id": "exec-C1", "key": "4444444444444444444444444444444444444444444444444444444444444444", "status": "succeeded", "provenance": "downstream_observed"}}
+      ]
+    }
+  }
+}

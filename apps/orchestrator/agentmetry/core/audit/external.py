@@ -9,6 +9,7 @@ from typing import Any, Literal
 
 from agentmetry.core.audit.canonical import SCHEMA_VERSION
 from agentmetry.core.audit.invocation import normalize_claude_tool_metadata
+from agentmetry.core.audit.gateway_evidence import normalize_gateway_receipt
 from agentmetry.core.account import account_from_claim
 from agentmetry.core.audit.identity import identity_fields
 from agentmetry.core.audit.hashing import arguments_fingerprint
@@ -141,10 +142,17 @@ def _guard_destination(raw: Any, outcome: str) -> tuple[str, dict[str, Any]]:
 
 
 def build_external_canonical(payload: dict[str, Any]) -> dict[str, Any]:
-    """Normalize an adapter payload into canonical v1.1 JSON."""
+    """Normalize an adapter payload into the current canonical event schema."""
     source_app, claimed_app = _resolve_source_app(payload.get("source_app"))
 
     event_type = str(payload.get("event_type") or "tool_called")
+    if event_type == "tool_execution":
+        from agentmetry.core.audit.gateway_evidence import build_downstream_execution_event
+
+        execution_event = build_downstream_execution_event(payload)
+        if execution_event is None:
+            raise ValueError("invalid downstream execution observation")
+        return execution_event
     if event_type == "hook_remediation":
         payload = {k: v for k, v in payload.items() if k in _REMEDIATION_FIELDS}
     action_type, default_outcome = _ACTION_MAP.get(event_type, ("tool_called", "success"))
@@ -319,6 +327,12 @@ def build_external_canonical(payload: dict[str, Any]) -> dict[str, Any]:
         from agentmetry.core.audit.atlas import attach_atlas
 
         attach_atlas(event["tool"])
+
+    # Gateway receipts are optional per-attempt metadata. They report what the
+    # gateway said; they are never evidence that downstream execution occurred.
+    receipt = normalize_gateway_receipt(tool_block.get("receipt"))
+    if receipt and isinstance(event.get("tool"), dict):
+        event["tool"]["receipt"] = receipt
 
     gated = payload.get("gated_action")
     if isinstance(gated, dict) and gated.get("tool"):

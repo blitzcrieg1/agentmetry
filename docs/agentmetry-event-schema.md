@@ -1,4 +1,4 @@
-# Agentmetry event schema (v1.4.0)
+# Agentmetry event schema (v1.5.0)
 
 Canonical JSON events for IDE hook capture and MCP audit. The orchestrator writes these to:
 
@@ -562,3 +562,14 @@ transport these fields. No file contents are read or captured by this change,
 and the new rule fires on nothing in today's trails until a producer stamps a
 digest. See [entity correlation](detection-rules.md#experimental-entity-correlation-phase-1-539)
 for validation, scope and effective retention.
+
+
+### Gateway retry receipts and downstream execution (optional, additive)
+
+Canonical schema 1.5.0 adds two deliberately independent evidence shapes:
+
+- `tool.receipt` is optional per-attempt metadata. It retains only a printable ASCII `run_id` (1–256 characters), an allowlisted `status` (`succeeded`, `reused_existing_run`, `failed`) and `provenance: gateway_reported`. It is what the gateway reported for that attempt, not proof that a downstream tool ran. Missing, malformed or unrecognized receipts are omitted; request/response bodies, headers and raw idempotency keys are never copied.
+- A downstream execution is a separate first-class `action.type: tool_execution` event with its own `execution.id`, opaque SHA-256 `execution.key`, `execution.status` (`succeeded` or `failed`) and `execution.provenance: downstream_observed`. It is not manufactured by joining an attempt's `correlation_id` to a gateway `run_id`.
+- When execution evidence is missing, an explicit execution observation may carry `status: unknown` and `provenance: unknown`; it has no fabricated execution key. Consumers must preserve and count independent execution events even when no attempt has a receipt.
+
+The synthetic, service-free examples for deduplicated retry, re-execution and both-responses-lost are in [gateway-retry-traces-v1.5.json](examples/gateway-retry-traces-v1.5.json).
