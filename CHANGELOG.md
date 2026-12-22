@@ -15,6 +15,12 @@ to tell whether two weeks measured the same rules. The lines for 0.14.0 to
 
 ### Added
 
+- **An OWASP Agentic Top 10 (ASI) coverage table** in
+  [detection-rules.md](docs/detection-rules.md#owasp-agentic-top-10-asi-coverage),
+  stating which of ASI01 to ASI10 this project covers (one), partially covers
+  (six) and does not cover (three). Documentation only: no rule changes and the
+  ruleset fingerprint does not move.
+
 - Reader-only entity correlation for #539. An additive canonical schema 1.4.0
   documents optional file-digest metadata. A local SQLite entity index derives
   allowlisted identifiers and durable observations from the existing JSONL
