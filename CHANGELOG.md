@@ -13,6 +13,15 @@ to tell whether two weeks measured the same rules. The lines for 0.14.0 to
 
 ## [Unreleased]
 
+### Fixed
+
+- External ingest no longer attributes an omitted initiator (or an initiator
+  without `actor_type`) to a human by default. These events now carry
+  `initiator.actor_type: unknown`; explicit actor kinds remain intact and
+  unrecognized supplied values retain the conservative `agent` fallback
+  (#575).
+
+
 ### Added
 
 - **An OWASP Agentic Top 10 (ASI) coverage table** in
