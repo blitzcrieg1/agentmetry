@@ -15,6 +15,12 @@ to tell whether two weeks measured the same rules. The lines for 0.14.0 to
 
 ### Added
 
+- **An OWASP Agentic Top 10 (ASI) coverage table** in
+  [detection-rules.md](docs/detection-rules.md#owasp-agentic-top-10-asi-coverage),
+  stating which of ASI01 to ASI10 this project covers (one), partially covers
+  (six) and does not cover (three). Documentation only: no rule changes and the
+  ruleset fingerprint does not move.
+
 - **Operator-configured MCP tool target scope (#436).** `agentmetry mcp-proxy`
   accepts `--scope`/`--tool-scope` and `AGENTMETRY_MCP_TOOL_SCOPES` mapping
   qualified (`server.tool`) or bare tool names to `local`, `remote`, or
