@@ -64,7 +64,7 @@ from agentmetry.core import api_token
 from agentmetry.core.api_token import ingest_token_path, read_token
 from agentmetry.core.account import account_for_hook
 from agentmetry.core.audit.invocation import claude_hook_tool_metadata
-from agentmetry.core.paths import data_dir, env_file, hook_spool_path
+from agentmetry.core.paths import data_dir, env_file, hook_spool_path, unrecognised_hooks_path
 
 try:
     from agentmetry.core.operator_identity import os_operator, stated
@@ -155,6 +155,59 @@ CURSOR_AFTER = frozenset({
 CURSOR_BLOCKING = frozenset({
     "beforeShellExecution", "beforeMCPExecution", "preToolUse", "subagentStart",
 })
+
+# Known hook event names per mapper. Separating known names from unrecognised
+# ones lets `hook_main` warn on miswired or renamed hooks without alerting on
+# known events that a mapper deliberately skips (such as Claude `Notification`
+# types other than `permission_prompt`, or tool-less Antigravity lifecycle hooks).
+CURSOR_KNOWN_HOOKS = (
+    frozenset({"sessionStart", "sessionEnd", "stop", "postToolUseFailure"})
+    | CURSOR_BEFORE
+    | CURSOR_AFTER
+)
+CLAUDE_KNOWN_HOOKS = frozenset({
+    "PostToolUseFailure",
+    "SessionStart",
+    "Stop",
+    "Interrupt",
+    "StopFailure",
+    "SessionEnd",
+    "SubagentStop",
+    "Notification",
+    "PreToolUse",
+    "PostToolUse",
+    "UserPromptSubmit",
+})
+CLAUDE_FAMILY_KNOWN_HOOKS = CLAUDE_KNOWN_HOOKS | frozenset({"SubagentStart"})
+CODEX_KNOWN_HOOKS = frozenset({
+    "SessionStart",
+    "Stop",
+    "SubagentStop",
+    "UserPromptSubmit",
+    "PreToolUse",
+    "PermissionRequest",
+    "PostToolUse",
+})
+COPILOT_KNOWN_HOOKS = frozenset({
+    "SessionStart",
+    "UserPromptSubmit",
+    "SessionEnd",
+    "Stop",
+    "PreToolUse",
+    "PostToolUse",
+    "PostToolUseFailure",
+})
+ANTIGRAVITY_KNOWN_HOOKS = frozenset({
+    "PreInvocation",
+    "sessionStart",
+    "Stop",
+    "PreToolUse",
+    "PostToolUse",
+    "PostInvocation",
+})
+
+_UNRECOGNISED_HOOKS_MAX_BYTES = 256 * 1024
+_UNRECOGNISED_HOOKS_KEEP_LINES = 200
 
 
 _DEFAULT_BASE_URL = "http://127.0.0.1:8000"
@@ -2261,35 +2314,121 @@ def stream_json_main(source_app: str = "kimi") -> int:
     return 0
 
 
-def map_hook(hook_name: str, data: dict[str, Any]) -> dict[str, Any] | None:
+def classify_hook_name(mapper: str, hook_name: str, data: dict[str, Any]) -> tuple[str, bool]:
+    """Return ``(effective_hook_name, is_known)`` for the given mapper.
+
+    ``is_known`` is True when the event name belongs to that mapper's known
+    hook vocabulary, even if the mapper deliberately returns ``None`` for the
+    specific event (for example a non-permission Claude ``Notification`` or a
+    tool-less Antigravity ``PostInvocation``).
+    """
+    if mapper == "cursor":
+        eff = str(_pick(data, "hook_event_name", "hookEventName", default=hook_name))
+        return eff, eff in CURSOR_KNOWN_HOOKS
+    if mapper == "claude":
+        eff = str(data.get("hook_event_name") or hook_name)
+        return eff, eff in CLAUDE_KNOWN_HOOKS
+    if mapper in ("qwen", "kimi", "qoder", "codebuddy"):
+        eff = str(data.get("hook_event_name") or hook_name)
+        return eff, eff in CLAUDE_FAMILY_KNOWN_HOOKS
+    if mapper == "codex":
+        eff = str(data.get("hook_event_name") or hook_name)
+        return eff, eff in CODEX_KNOWN_HOOKS
+    if mapper == "copilot":
+        raw = str(data.get("hook_event_name") or hook_name)
+        norm = _COPILOT_EVENTS.get(raw, raw)
+        return raw, norm in COPILOT_KNOWN_HOOKS
+    if mapper == "antigravity":
+        eff = str(data.get("hook_event_name") or data.get("event") or hook_name)
+        return eff, eff in ANTIGRAVITY_KNOWN_HOOKS
+    return str(hook_name), False
+
+
+def _sanitize_unrecognised_token(value: str, limit: int) -> str:
+    return re.sub(r"[\x00-\x1f\x7f]+", " ", str(value or "")).strip()[:limit]
+
+
+def _unrecognised_hooks_path() -> Path:
+    return unrecognised_hooks_path(_data_dir())
+
+
+def record_unrecognised_hook(source_app: str, hook_name: str) -> bool:
+    """Append only the source and hook name (never any payload) for `doctor`."""
+    safe_source = _sanitize_unrecognised_token(source_app, 40) or "unknown"
+    safe_name = _sanitize_unrecognised_token(hook_name, 120) or "<empty>"
+    entry = json.dumps(
+        {
+            "timestamp_utc": _utc_now(),
+            "source_app": safe_source,
+            "hook_name": safe_name,
+        },
+        ensure_ascii=True,
+    )
+    path = _unrecognised_hooks_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.is_file() and path.stat().st_size > _UNRECOGNISED_HOOKS_MAX_BYTES:
+            existing = path.read_text(encoding="utf-8", errors="replace").splitlines()
+            trimmed = existing[-_UNRECOGNISED_HOOKS_KEEP_LINES:]
+            path.write_text("\n".join(trimmed) + "\n", encoding="utf-8")
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(entry + "\n")
+        return True
+    except OSError:
+        return False
+
+
+def resolve_hook(hook_name: str, data: dict[str, Any]) -> tuple[dict[str, Any] | None, str, str, bool]:
+    """Map a hook event and report whether its event name was recognised.
+
+    Returns ``(payload, mapper_name, effective_hook_name, is_known)``.
+    """
     source = _source_app()
     if source == "claude":
+        mapper = "claude"
         payload = map_claude_hook(hook_name, data)
     elif source == "qwen":
+        mapper = "qwen"
         payload = map_qwen_hook(hook_name, data)
     elif source == "kimi":
+        mapper = "kimi"
         payload = map_kimi_hook(hook_name, data)
     elif source == "qoder":
+        mapper = "qoder"
         payload = map_qoder_hook(hook_name, data)
     elif source == "codebuddy":
+        mapper = "codebuddy"
         payload = map_codebuddy_hook(hook_name, data)
     elif source == "codex":
+        mapper = "codex"
         payload = map_codex_hook(hook_name, data)
     elif source == "copilot":
+        mapper = "copilot"
         payload = map_copilot_hook(hook_name, data)
     elif source == "antigravity":
+        mapper = "antigravity"
         payload = map_antigravity_hook(hook_name, data)
     elif source == "cursor":
+        mapper = "cursor"
         payload = map_cursor_hook(hook_name, data)
     elif "conversationId" in data:  # auto-detect when env unset
+        mapper = "antigravity"
         payload = map_antigravity_hook(hook_name, data)
     elif _pick(data, "model", default="") and hook_name[:1].isupper():
+        mapper = "codex"
         payload = map_codex_hook(hook_name, data)
     elif hook_name[:1].isupper():
         # Legacy shape autodetection is not documented Claude source coverage.
+        mapper = "claude"
         payload = map_claude_hook(hook_name, data, invocation_metadata=False)
     else:
+        mapper = "cursor"
         payload = map_cursor_hook(hook_name, data)
+
+    effective_name, known = classify_hook_name(mapper, hook_name, data)
+    if payload is not None:
+        known = True
+
     if payload:
         account = account_for_hook(str(payload.get("source_app") or source), data)
         if account:
@@ -2326,6 +2465,11 @@ def map_hook(hook_name: str, data: dict[str, Any]) -> dict[str, Any] | None:
         if isinstance(tool, dict):
             tool.pop("invocation", None)
             tool.pop("result", None)
+    return payload, mapper, effective_name, known
+
+
+def map_hook(hook_name: str, data: dict[str, Any]) -> dict[str, Any] | None:
+    payload, _, _, _ = resolve_hook(hook_name, data)
     return payload
 
 
@@ -2572,7 +2716,16 @@ def hook_main(hook_name: str) -> int:
         except OSError:
             pass
 
-    payload = map_hook(hook_name, data)
+    payload, mapper_name, effective_name, known = resolve_hook(hook_name, data)
+    if payload is None and not known:
+        reported_source = os.environ.get("AGENTMETRY_SOURCE_APP", "").strip().lower() or mapper_name
+        safe_name = _sanitize_unrecognised_token(effective_name or hook_name, 120) or "<empty>"
+        safe_source = _sanitize_unrecognised_token(reported_source, 40) or "unknown"
+        record_unrecognised_hook(safe_source, safe_name)
+        print(
+            f"agentmetry: unrecognised hook {safe_name!r} for source {safe_source!r} (not recorded)",
+            file=sys.stderr,
+        )
     if payload:
         if decode_error:
             payload["reason"] = (payload.get("reason", "") + ";stdin_decode_error").strip(";")
