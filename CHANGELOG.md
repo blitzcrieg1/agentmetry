@@ -13,6 +13,17 @@ to tell whether two weeks measured the same rules. The lines for 0.14.0 to
 
 ## [Unreleased]
 
+### Fixed
+
+- **CLI shape coverage in `traits.py` (#511)**: recognise path-qualified `hf`,
+  `huggingface-cli`, and `aws` invocations (`/usr/local/bin/hf`, `./hf`,
+  `~/bin/hf`, `/usr/bin/aws`) in `CLOUD_API`, shell input redirections
+  (`cat < .env`, `cat <.env`, `grep X < .env`, `head < .env`) and bare POSIX
+  dot-source (`. .env`) in `ENV_FILE`, with regression tests (including
+  separated flags such as `head -n 5 .env`) and paired attack/benign corpus
+  cases. Note: `traits.py` is hashed into the ruleset fingerprint, so this
+  moves the fingerprint.
+
 ### Added
 
 - **An OWASP Agentic Top 10 (ASI) coverage table** in
@@ -3776,3 +3787,4 @@ tamper-evident JSONL trail you own.
 [@hossainzarif23]: https://github.com/hossainzarif23
 [@kkkhs]: https://github.com/kkkhs
 [#186]: https://github.com/blitzcrieg1/agentmetry/pull/186
+

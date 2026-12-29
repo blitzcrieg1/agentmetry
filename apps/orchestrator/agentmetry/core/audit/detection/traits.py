@@ -606,6 +606,11 @@ PR_MERGE_COMMAND = re.compile(
     r"\bgh\s+pr\s+merge\b|\bgit" + _GIT_GLOBAL_OPTIONS + r"\s+merge\b", re.IGNORECASE
 )
 
+# Optional path prefix on a command word (`/usr/local/bin/hf`, `./hf`,
+# `~/bin/hf`, `C:\venv\Scripts\hf`). Anchored to command position so a file
+# argument like `cp /usr/local/bin/hf out.txt` still does not match (#511).
+_CMD_PATH_PREFIX = r"(?:(?:~|\.{1,2}|[A-Za-z]:)?[/\\](?:[\w.+-]+[/\\])*)?"
+
 # Cloud and cluster APIs used after credential harvest (HF July 2026 lateral phase).
 CLOUD_API = re.compile(
     r"\bkubectl\b|"
@@ -624,12 +629,16 @@ CLOUD_API = re.compile(
     # `sudo -E`, `timeout 60`, a two-word runner (`uv run`, `poetry run`,
     # `pipx run`) and a shell keyword (`if`, `then`, `do`, `!`) all still
     # leave `hf` as the command word (review of #550).
+    # Path-qualified invocations (`/usr/local/bin/hf`, `./hf`, `~/bin/hf`,
+    # `/usr/bin/aws`) are handled in the same command position (#511).
     r"(?:^|[;&|(\n`])\s*(?:"
     r"(?:if|then|do|!)\s+|"
     r"(?:uv|poetry|pipx)\s+run\s+|"
     r"(?:sudo|time|nice|nohup|env|xargs|uvx|pipx|command|exec|timeout)"
     r"(?:\s+(?:-\S+|\d+))*\s+|"
-    r"[A-Za-z_]\w*=\S+\s+)*(?:hf|huggingface-cli)(?=\s+[a-z])|"
+    r"[A-Za-z_]\w*=\S+\s+)*"
+    + _CMD_PATH_PREFIX
+    + r"(?:(?:hf|huggingface-cli)(?=\s+[a-z])|aws(?=\s+\w))|"
     r"\baliyun\b|\btencentcloud\b|\bbce\b|\bossutil\b|\bcoscmd\b",
     re.IGNORECASE,
 )
@@ -1079,6 +1088,16 @@ ENV_FILE = re.compile(
     # The old `-[-\w]+` stopped at the `=`, so `awk -F= '{print $2}' .env`
     # printed every value and matched nothing.
     r"\s+(?:-\S+\s+(?:[^\s-]\S*\s+)?)*\.env" + _ENV_PLACEHOLDER + r"(?:\.[A-Za-z0-9_-]+)?\b|"
+    # Shell input redirection (`cat < .env`, `cat <.env`, `grep X < .env`,
+    # `head < .env`) reads the file without passing it as a positional
+    # operand (#511). Negative lookbehind excludes `<<` heredocs.
+    r"(?<![<>])<[ \t]*\.env" + _ENV_PLACEHOLDER + r"(?:\.[A-Za-z0-9_-]+)?\b|"
+    # POSIX dot-source with a bare filename (`. .env`). `. ./.env` already
+    # hits the slash branch above; bare `. .env` is anchored to command
+    # position so prose like `end. .env` does not match (#511).
+    r"(?:^|[;&|(\n`])[ \t]*(?:(?:if|then|do)[ \t]+)?\.[ \t]+\.env"
+    + _ENV_PLACEHOLDER
+    + r"(?:\.[A-Za-z0-9_-]+)?\b|"
     r"^[ \t\r\f\v]*\.env" + _ENV_PLACEHOLDER + r"(?:\.[A-Za-z0-9_-]+)?\b",
     re.IGNORECASE | re.MULTILINE,
 )
@@ -3646,3 +3665,4 @@ def classify_command(command: str, *, _depth: int = 0) -> list[str]:
                     if trait not in traits:
                         traits.append(trait)
     return traits
+

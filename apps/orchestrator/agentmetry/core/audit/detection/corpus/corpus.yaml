@@ -1457,3 +1457,35 @@ cases:
     expect: []
     benign: true
     note: Synthetic file digest reader case beyond the sequence window.
+
+  - name: env read via input redirection then posted
+    session: attack_cli_shapes_redirect_exfil.jsonl
+    expect: [credential-exfil]
+    note: >
+      #511 row 3. `cat < .env` reads the file via shell input redirection
+      instead of a positional argument, then posts the captured output.
+
+  - name: readme input redirection then health check
+    session: benign_cli_shapes_redirect_readme.jsonl
+    expect: []
+    benign: true
+    note: >
+      Benign pair for #511 row 3. Redirecting `README.md` into `cat` must not
+      trigger credential access even when followed by an outbound request.
+
+  - name: separated-flag env read then path-qualified hf upload
+    session: attack_cli_shapes_path_qualified_cloud_api.jsonl
+    expect: [credential-read-then-cloud-api]
+    note: >
+      #511 rows 1 and 2. `head -n 5 .env` reads credentials with a separated
+      flag argument, followed by `/usr/local/bin/hf upload`.
+
+  - name: path-qualified non-cloud binary and benign dot-source
+    session: benign_cli_shapes_path_qualified_non_cloud.jsonl
+    expect: []
+    benign: true
+    note: >
+      Benign pair for #511 rows 1, 2 and 4. Reading `README.md` with
+      separated flags, invoking `/usr/local/bin/echo`, and dot-sourcing
+      `./setup.sh` must stay quiet.
+
