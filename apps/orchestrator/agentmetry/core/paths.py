@@ -103,6 +103,22 @@ def hook_spool_path(default_dir: Path) -> Path:
     return Path(explicit).expanduser() if explicit else default_dir / "hook-spool.jsonl"
 
 
+def unrecognised_hooks_path(default_dir: Path | None = None) -> Path:
+    """Where hooks record unrecognised hook event names (never payloads) for `doctor`.
+
+    Lives beside the hook spool so machine-wide installs with a user-writable
+    AGENTMETRY_HOOK_SPOOL_PATH can still log miswired hook names without trail
+    directory write access. AGENTMETRY_UNRECOGNISED_HOOKS_PATH overrides it.
+    """
+    explicit = os.environ.get("AGENTMETRY_UNRECOGNISED_HOOKS_PATH", "").strip()
+    if explicit:
+        return Path(explicit).expanduser()
+    base = default_dir if default_dir is not None else data_dir()
+    spool_override = os.environ.get("AGENTMETRY_HOOK_SPOOL_PATH", "").strip()
+    parent = Path(spool_override).expanduser().parent if spool_override else base
+    return parent / "unrecognised-hooks.jsonl"
+
+
 def legacy_site_packages_data() -> Path | None:
     """Where an installed wheel before this change kept its data, if it exists.
 

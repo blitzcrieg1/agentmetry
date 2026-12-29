@@ -105,6 +105,7 @@ def _isolate_settings(monkeypatch: pytest.MonkeyPatch, tmp_path_factory):
     # the running recorder, an older build, refused them until it was deleted.
     monkeypatch.setenv("AGENTMETRY_API_TOKEN_FILE", str(data / "api-token"))
     monkeypatch.setenv("AGENTMETRY_INGEST_TOKEN_FILE", str(data / "ingest-token"))
+    monkeypatch.setenv("AGENTMETRY_UNRECOGNISED_HOOKS_PATH", str(data / "unrecognised-hooks.jsonl"))
     # The ingest rate limit (#312) is one bucket per process, and the suite
     # posts thousands of events in seconds. Off by default; the limiter's own
     # tests turn it on.

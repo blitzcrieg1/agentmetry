@@ -53,6 +53,9 @@ class DoctorReport:
     #: Agents present here that no adapter records (hook_coverage.UNRECORDABLE).
     #: Kept apart from `hooks`, whose vocabulary promises an install can fix it.
     hooks_unrecordable: list[str] = field(default_factory=list)
+    #: Recent unrecognised hook names recorded by hooks (name + source only,
+    #: never payload), so miswired or renamed hook events surface in doctor.
+    hooks_unrecognised: list[dict[str, object]] = field(default_factory=list)
     #: The trail the recorder answering on the configured port writes, when it
     #: is not this install's. Checks that read install-local state then describe
     #: this install, not the recorder that is running (#340).
@@ -866,6 +869,89 @@ def _check_spool(report: DoctorReport) -> None:
     report.warn("spool", message + rejected_note)
 
 
+_UNRECOGNISED_HOOK_WINDOW_SECONDS = 7 * 24 * 3600
+
+
+def _check_unrecognised_hooks(
+    report: DoctorReport,
+    *,
+    window_seconds: int = _UNRECOGNISED_HOOK_WINDOW_SECONDS,
+) -> None:
+    """Warn when hooks recently dropped an unrecognised event name (#392)."""
+    from datetime import datetime, timezone
+
+    from agentmetry.core import paths
+
+    log_path = paths.unrecognised_hooks_path()
+    if not log_path.is_file():
+        report.ok("unrecognised_hooks", "No recent unrecognised hook names")
+        return
+
+    now = datetime.now(timezone.utc)
+    grouped: dict[tuple[str, str], dict[str, object]] = {}
+    total = 0
+    try:
+        lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError as exc:
+        report.warn("unrecognised_hooks", f"Could not read unrecognised hook log ({log_path}): {exc}")
+        return
+
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(item, dict):
+            continue
+        ts_raw = str(item.get("timestamp_utc") or "").strip()
+        if not ts_raw:
+            continue
+        try:
+            ts = datetime.fromisoformat(ts_raw.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=timezone.utc)
+        age = (now - ts).total_seconds()
+        if age > window_seconds:
+            continue
+
+        src = str(item.get("source_app") or "unknown").strip() or "unknown"
+        name = str(item.get("hook_name") or "<empty>").strip() or "<empty>"
+        key = (src, name)
+        total += 1
+        entry = grouped.get(key)
+        if entry is None:
+            grouped[key] = {"source_app": src, "hook_name": name, "count": 1, "last_seen": ts_raw}
+        else:
+            entry["count"] = int(entry["count"]) + 1
+            if ts_raw > str(entry["last_seen"]):
+                entry["last_seen"] = ts_raw
+
+    if not grouped:
+        report.ok("unrecognised_hooks", "No recent unrecognised hook names")
+        return
+
+    ordered = sorted(
+        grouped.values(),
+        key=lambda e: (-int(e["count"]), str(e["source_app"]), str(e["hook_name"])),
+    )
+    report.hooks_unrecognised = ordered
+    summary_parts = [f"{e['source_app']}:{e['hook_name']} ({e['count']}x)" for e in ordered[:10]]
+    extra = f" (+{len(ordered) - 10} more)" if len(ordered) > 10 else ""
+    days = max(1, round(window_seconds / 86400))
+    report.warn(
+        "unrecognised_hooks",
+        f"{total} unrecognised hook event(s) dropped in the last {days}d: "
+        + ", ".join(summary_parts)
+        + extra
+        + f". Check hook config casing/names ({log_path})",
+    )
+
+
 def _check_manifests(report: DoctorReport) -> None:
     dlp_path = Path(settings.dlp_rules_path)
     if not dlp_path.is_file():
@@ -1198,6 +1284,7 @@ def run_doctor(
     _check_hooks_installed(report)
     _check_unrecordable(report)
     _check_observed(report)
+    _check_unrecognised_hooks(report)
     _check_codex_sandbox(report)
     _check_mcp(report)
     _check_guard(report)
@@ -1242,6 +1329,7 @@ def report_payload(report: DoctorReport) -> dict:
         "hooks_last_seen": dict(report.hooks_last_seen),
         "hooks_silent": list(report.hooks_silent),
         "hooks_unrecordable": list(report.hooks_unrecordable),
+        "hooks_unrecognised": list(report.hooks_unrecognised),
         "other_install_trail": report.other_install_trail,
         "trail_scope": report.trail_scope,
         "policy": {
