@@ -284,6 +284,14 @@ and the input hash.
   Windows), and a failure to restrict the token's permissions is logged
   rather than ignored. The demo dashboard binds 127.0.0.1 explicitly.
 
+Separately, from a Dependabot alert:
+
+- **The dashboard no longer forces `postcss-selector-parser` to 7.1.6.**
+  GHSA-67xj-gfww-g738 flags that version, and the exact pin stopped Dependabot
+  from replacing it. The pin existed because 6.x had no patched release; 6.1.6
+  now is one, and it is what Tailwind and `postcss-nested` ask for. Build-time
+  dependency only, so nothing the dashboard ships changes.
+
 ## [0.22.0] - 2026-11-30
 
 Ruleset fingerprint: `12f089ec97f280a5`, changed from 0.21.0.
