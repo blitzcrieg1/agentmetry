@@ -203,6 +203,34 @@ AST10 names that layer. It is a third taxonomy rather than a replacement, and it
 is mapped here rather than stamped on events: no detection rule keys on an AST
 id, for the same reason none keys on an ATLAS id.
 
+## OWASP Agentic Top 10 (ASI) coverage
+
+The [OWASP Top 10 for Agentic Applications 2026](https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/)
+names ten risks, ASI01 to ASI10, for the agent as a whole. It is a different list
+from the skills Top 10 above, which covers only the skills an agent installs.
+
+"Covered" means a published rule fires on the tool calls the risk produces. It
+does not mean every variant is caught, and it never means the risk is prevented.
+Everything here also depends on a hook, proxy or import seeing the call: see
+[agent coverage](agent-coverage.md).
+
+| Risk | Coverage | Where |
+|---|---|---|
+| **ASI05** Unexpected Code Execution | **Covered** | `encoded-command-download`, `decode-pipe-to-shell`, `remote-staging-then-execute` and `script-write-then-execute` are four shapes of this risk as rules. An ordinary-looking command an attacker supplied, such as a plain package install, is recorded but not detected |
+| **ASI01** Agent Goal Hijack | Partial | The consequence is detected, not the hijack. `untrusted-input-then-risky-action` fires when a session reads externally authored content and then takes a risky action. A hijacked agent that stays within ordinary actions raises nothing, because nothing here judges what the agent's goal was |
+| **ASI02** Tool Misuse & Exploitation | Partial | The `credential-*` chains, `dotfile-read-then-git-push` and `destructive-delete-burst` are legitimate tools used harmfully. The exfiltration chains start from a credential, so exporting other sensitive data through an allowed tool is caught only if a DLP pattern matches its arguments |
+| **ASI03** Identity & Privilege Abuse | Partial | Detects an agent reading a credential and then using the network, a cloud CLI or a git push. `agentmetry posture` reports settings that remove approval prompts. Nothing evaluates whether an identity holds more privilege than it needs, or follows authority delegated between agents |
+| **ASI04** Agentic Supply Chain Vulnerabilities | Partial | `agentmetry scan` flags typosquatted and unpinned MCP launch packages. `mcp-schema-change-then-use` catches a server whose tools changed and were then called, for servers behind the MCP proxy. `pr-merged-without-review` covers code merged unread. Nested dependencies and the model itself are not checked |
+| **ASI06** Memory & Context Poisoning | Partial | On request, `agentmetry scan` reads rules and instruction files for text that steers the model, and a DLP pattern flags invisible characters in tool arguments. Neither is a detection rule. The published rules do not link a poisoned file or memory in one session to what a later session does with it |
+| **ASI10** Rogue Agents | Partial | `approval-denied-then-executed`, `rapid-tool-denials`, `guard-egress-denied` (with the Guard sidecar) and `session-tool-burst` are signs of an agent working outside its bounds. There is no baseline of what an agent normally does, so slow drift is not detected |
+| **ASI07** Insecure Inter-Agent Communication | **None** | A subagent starting is recorded. Nothing authenticates messages between agents, and no rule covers an instruction relayed from one to another |
+| **ASI08** Cascading Failures | **None** | The burst rules count activity in one session or on one host. They do not follow a fault from one agent or system into the next, and mapping them here would be a stretch |
+| **ASI09** Human-Agent Trust Exploitation | **None** | An action a person was talked into approving looks like any other approved action. The trail shows afterwards what ran, but nothing compares it with what the agent told the person |
+
+**One covered, six partial, three not covered.** Like the AST
+mapping, this one lives in the documentation only: no rule keys on an ASI id and
+none is stamped on events.
+
 ## Experimental: not in the published set
 
 `autonomous-unapproved-write` keys on `initiator.actor_type == "autonomous"`.
