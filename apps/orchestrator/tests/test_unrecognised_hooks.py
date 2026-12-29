@@ -68,6 +68,10 @@ def test_copilot_accepts_both_cli_camel_and_vscode_pascal_names(monkeypatch: pyt
         assert known is True
 
 
+def _fail_post(*_a, **_k):
+    raise AssertionError("deliberately skipped hook should not post to ingest")
+
+
 @pytest.mark.parametrize("source", ["claude", "qwen", "kimi", "qoder", "codebuddy"])
 def test_claude_family_non_permission_notification_is_known_not_unrecognised(
     monkeypatch: pytest.MonkeyPatch,
@@ -78,7 +82,7 @@ def test_claude_family_non_permission_notification_is_known_not_unrecognised(
     monkeypatch.setenv("AGENTMETRY_SOURCE_APP", source)
     stdin_payload = json.dumps({"hook_event_name": "Notification", "notification_type": "idle_prompt"})
     monkeypatch.setattr("sys.stdin", io.StringIO(stdin_payload))
-    monkeypatch.setattr(ingest, "post_ingest", lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("should not post")))
+    monkeypatch.setattr(ingest, "post_ingest", _fail_post)
 
     rc = ingest.hook_main("Notification")
     assert rc == 0
@@ -103,7 +107,7 @@ def test_antigravity_toolless_known_hooks_are_deliberately_skipped_not_unrecogni
 ):
     monkeypatch.setenv("AGENTMETRY_SOURCE_APP", "antigravity")
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(stdin_data)))
-    monkeypatch.setattr(ingest, "post_ingest", lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("should not post")))
+    monkeypatch.setattr(ingest, "post_ingest", _fail_post)
 
     rc = ingest.hook_main(hook_name)
     assert rc == 0
@@ -177,10 +181,7 @@ def test_doctor_ok_when_no_unrecognised_hooks_recorded():
     assert report.hooks_unrecognised == []
 
 
-def test_doctor_warns_on_recent_unrecognised_hooks_and_ignores_stale_or_corrupt(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-):
+def test_doctor_warns_on_recent_unrecognised_hooks_and_ignores_stale_or_corrupt(tmp_path: Path):
     log_path = paths.unrecognised_hooks_path()
     stale_ts = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
     recent_ts = datetime.now(timezone.utc).isoformat()
