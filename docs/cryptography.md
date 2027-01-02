@@ -6,8 +6,10 @@ public-key algorithms. It covers the open-source sensor in this repository in
 full, and Agentmetry Enterprise at the level a reviewer needs.
 
 Checked on 2026-12-03 against `master` at `378f52a` (0.22.0 plus unreleased
-changes). The code is the source of truth and this page is not: the commands at
-the end re-check every row.
+changes). On 2027-01-02 the NIST dates were added and the source-code rows were
+re-checked against `master` at `2c12c30`; the runtime and PyPI rows still date
+from 2026-12-03. The code is the source of truth and this page is not: the
+commands at the end re-check every row.
 
 ## Summary
 
@@ -23,6 +25,9 @@ the end re-check every row.
   SHA-256 and HMAC-SHA256. Two things would change: Enterprise's Ed25519
   signatures and the key exchange inside TLS. The plan, and what starts it,
   are below.
+- NIST deprecated Ed25519 on 2026-12-30 and disallows it for new signatures
+  after 2027-12-31. That reaches Enterprise's event signing and nothing in the
+  open-source sensor. See [NIST's 2027 cutoff](#nists-2027-cutoff).
 
 ## Open-source sensor
 
@@ -36,7 +41,7 @@ the end re-check every row.
 | Random secrets: ingest token, dashboard login codes and session ids, canary decoy values | Python `secrets` (the operating system's CSPRNG) | `core/api_token.py`, `core/dashboard_session.py`, `core/canary.py` | n/a | None in practice |
 | Dashboard sessions at rest | the session id is stored as its SHA-256 | `core/dashboard_session.py` | none | None in practice |
 | Microsoft Agent Governance Toolkit import | verifies AGT's own HMAC-SHA256 row signatures in constant time | `core/audit/adapters/agt.py` | AGT's signing secret, supplied by the operator | None in practice |
-| Content fingerprints: workspace digest, MCP config and tool-schema fingerprints, evidence packs, trail segments, scanned scripts and wheels, canary rollback records | SHA-256 | `core/audit/hashing.py`, `core/diagnostics/`, `core/audit/evidence_pack.py`, `core/audit/trail_rotation.py`, `core/scanner/`, `core/canary.py` | none | None in practice |
+| Content fingerprints: workspace digest, MCP config and tool-schema fingerprints, evidence packs, trail segments, scanned scripts and wheels, canary rollback records | SHA-256 | `core/audit/hashing.py`, `core/audit/entity_index.py`, `core/diagnostics/`, `core/audit/evidence_pack.py`, `core/audit/trail_rotation.py`, `core/scanner/`, `core/canary.py` | none | None in practice |
 | Event signing extension point | none in the core. An extension registers a signer; the signed message is `agentmetry-event-v1\n` plus the chain's canonical JSON | `core/audit/signing.py` | the extension's | Depends on the extension (see Enterprise) |
 | TLS to a SIEM, a webhook or the console | whatever the runtime's OpenSSL negotiates. Certificate verification is on by default; the Elastic, Splunk and Chronicle sinks let an operator turn it off for a lab | `core/audit/sinks.py`, through `httpx` | none of ours | **Key exchange breakable**: traffic recorded now could be decrypted later |
 | Release integrity | PyPI Trusted Publishing from `release.yml`. PyPI holds Sigstore provenance tying each file to that workflow (checked for the 0.22.0 wheel and source archive) | `.github/workflows/release.yml` | none stored: GitHub's OIDC identity | Sigstore's algorithms are Sigstore's to migrate |
@@ -52,7 +57,7 @@ does rather than where.
 
 | Use | Algorithm | Key or secret | Quantum exposure |
 |---|---|---|---|
-| Per-host event signing (opt-in) | Ed25519 over the message above, sent beside the event as `{"alg": "ed25519", "key_id": ..., "sig": ...}` | a per-host device key on that host | **Breakable**: a large enough quantum computer could forge a host's signature |
+| Per-host event signing (opt-in) | Ed25519 over the message above, sent beside the event as `{"alg": "ed25519", "key_id": ..., "sig": ...}` | a per-host device key on that host | **Breakable**: a large enough quantum computer could forge a host's signature. Deprecated by NIST now, disallowed for new signatures after 2027-12-31 |
 | Key ids | SHA-256 of the raw public key, first 16 hex characters | none | Identifier only |
 | Console and ingest tokens at rest | HMAC-SHA256 keyed by a per-token random salt, over a 32-byte random secret, compared in constant time | the token secret | None in practice |
 | Console sessions and CSRF | 32-byte random tokens. The session id is stored as its SHA-256; CSRF is compared in constant time | none | None in practice |
@@ -78,6 +83,38 @@ the anchor was published.
 later from a recording, which is why this risk is called "harvest now, decrypt
 later". What travels is canonical events: tool names, commands and identities,
 with tool arguments sent as hashes unless full argument capture is turned on.
+
+## NIST's 2027 cutoff
+
+On 2026-12-30 NIST published a faster schedule. Its dates replace the ones in
+SP 800-131A and IR 8547, which had put the end of elliptic curves at 2035.
+
+| When | What NIST says |
+|---|---|
+| Now | Elliptic curves smaller than 384 bits, including P-256 and Ed25519, are deprecated. NIST recommends migrating off them now |
+| After 2027-12-31 | Those curves are disallowed. The exception is legacy use: verifying signatures, and recomputing keys for information that is already protected |
+| After 2028-12-31 | RSA, P-384 and larger curves are deprecated |
+| After 2032-12-31 | Quantum-vulnerable public-key algorithms are planned to be generally disallowed |
+
+NIST gives two reasons: progress toward a quantum computer that can break these
+algorithms, and recently disclosed cryptanalytic advances that affect
+traditional public-key algorithms. We found no published attack on Ed25519 as of
+2027-01-02. So treat the date as a deadline in its own right, not as an estimate
+of when a quantum computer arrives.
+
+NIST's schedule governs the use of its own standards, which US federal systems
+follow. Other buyers often ask for the same in a security review.
+
+What it means here:
+
+- **Open-source sensor:** nothing to change. It uses SHA-256 and HMAC-SHA256,
+  and this schedule is about public-key algorithms.
+- **Enterprise event signing:** a deployment that has to follow NIST cannot rely
+  on Ed25519 alone for new signatures after 2027-12-31. Verifying signatures
+  already made with it stays allowed, so stored events keep their value.
+- **TLS:** the runtime's OpenSSL negotiates the key exchange, so this moves with
+  the Python build. NIST allows a classical key exchange as one part of a hybrid
+  when another part, such as ML-KEM, is an approved scheme.
 
 ## How ready this is
 
@@ -108,13 +145,16 @@ The migration starts when one of these happens, not before:
 
 - a customer's security review requires a post-quantum migration plan with
   dates;
+- a US federal buyer, or a supplier to one, wants signed events. NIST's cutoff
+  applies to them, so new signing has to be in place by 2027-12-31;
 - signed events go to a tenant that keeps them for years;
 - a hosted console is deployed for a customer.
 
 Steps:
 
 1. **Key store.** Record the algorithm with each registered key, check key
-   length per algorithm, and verify by `alg`. Existing Ed25519 keys stay valid.
+   length per algorithm, and verify by `alg`. Existing Ed25519 keys stay valid
+   for verifying events they already signed.
 2. **Signatures.** Add a hybrid scheme, Ed25519 plus ML-DSA (FIPS 204), where
    both must verify. ML-DSA-44 has a 1,312-byte public key and a 2,420-byte
    signature, against 32 and 64 bytes for Ed25519, so signing chain checkpoints
@@ -155,6 +195,9 @@ Check the current text of each before quoting a date from it.
 
 - NIST FIPS 203 (ML-KEM), FIPS 204 (ML-DSA) and FIPS 205 (SLH-DSA), published
   in August 2024.
-- NIST IR 8547, the transition timeline for quantum-vulnerable algorithms.
+- NIST, [Cryptographic Algorithm Transitions: timelines](https://csrc.nist.gov/projects/crypto-transitions/timelines),
+  and the [2026-12-30 announcement](https://csrc.nist.gov/News/2026/accelerating-cryptographic-algorithm-transition).
+- NIST IR 8547, the earlier transition timeline. The page above supersedes its
+  dates.
 - The EU coordinated implementation roadmap for the transition to post-quantum
   cryptography.
