@@ -164,16 +164,21 @@ def build_external_canonical(payload: dict[str, Any]) -> dict[str, Any]:
 
     operator = operator_from_payload(payload)
     initiator_raw = payload.get("initiator")
-    if isinstance(initiator_raw, dict) and initiator_raw.get("actor_type"):
+    if isinstance(initiator_raw, dict):
         initiator = {
-            "actor_type": str(initiator_raw.get("actor_type") or "human"),
-            "trigger": str(initiator_raw.get("trigger") or "manual"),
+            # Absence is not evidence of a human or autonomous actor. Keep
+            # the supplied trigger/operator context, but make the kind explicit.
+            "actor_type": str(initiator_raw.get("actor_type") or "unknown"),
+            "trigger": str(initiator_raw.get("trigger") or payload.get("triggered_by") or "manual"),
             "operator_id": operator[0],
             "operator_source": operator[1],
         }
     else:
         trigger = str(payload.get("triggered_by") or "manual")
         initiator = build_initiator(trigger, operator)
+        # build_initiator's manual default belongs to the removed run-runtime
+        # path. External ingest has no evidence of who initiated this event.
+        initiator["actor_type"] = "unknown"
 
     tool_block = payload.get("tool") if isinstance(payload.get("tool"), dict) else {}
     tool_qualified = str(

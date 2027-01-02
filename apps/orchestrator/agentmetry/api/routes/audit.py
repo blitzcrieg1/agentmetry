@@ -85,12 +85,12 @@ class IngestToolBody(BaseModel):
         return clean
 
 
-#: Actor kinds a capture surface may assert. Anything else is coerced to
-#: `agent`, which is the safe direction: never silently promoted to `human`
-#: (whose approvals reset detection gates) and never to `autonomous` (which
+#: Actor kinds a capture surface may assert. Missing values are `unknown`;
+#: unrecognized supplied values are coerced to `agent`, never promoted to
+#: `human` (whose approvals reset detection gates) or `autonomous` (which
 #: `autonomous-unapproved-write` keys on). A surface that needs a new kind adds
 #: it here deliberately rather than by sending a novel string.
-_ACTOR_TYPES = frozenset({"human", "agent", "autonomous", "system"})
+_ACTOR_TYPES = frozenset({"human", "agent", "autonomous", "system", "unknown"})
 
 
 class IngestInitiatorBody(BaseModel):
@@ -103,7 +103,7 @@ class IngestInitiatorBody(BaseModel):
     field declared, pydantic dropped it before that code ever saw it.
     """
 
-    actor_type: str = "human"
+    actor_type: str = "unknown"
     trigger: str = "manual"
     operator_id: str = ""
 
